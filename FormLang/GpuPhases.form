@@ -1,0 +1,123 @@
+import GpuCore
+
+# A bank is fresh, owned by individual writers, published, or borrowed
+# by arbitrary readers. All lanes execute the same finite sequence of
+# statements. An explicit workgroup barrier publishes writes AND retires
+# readers on both banks. Other collectives are not publication events.
+def GpuPhase : Type := %type
+def gpuFresh : GpuPhase := %ctor
+def gpuDirty : GpuPhase := %ctor
+def gpuVisible : GpuPhase := %ctor
+def gpuReading : GpuPhase := %ctor
+def gpuPhaseRec : forall (C : GpuPhase -> Type), C gpuFresh -> C gpuDirty -> C gpuVisible -> C gpuReading ->
+  forall (p : GpuPhase), C p := %rec
+def gpuPhaseInd : forall (C : GpuPhase -> Prop), C gpuFresh -> C gpuDirty -> C gpuVisible -> C gpuReading ->
+  forall (p : GpuPhase), C p := %rec
+
+def GpuState : Type := GpuTile -> GpuPhase
+def gpuStart : GpuState := fun (t : GpuTile) => gpuFresh
+def gpuMark (s : GpuState) : GpuTile -> GpuPhase -> GpuState :=
+  gpuTileRec (fun (t : GpuTile) => GpuPhase -> GpuState)
+    (fun (p : GpuPhase) => gpuTileRec (fun (t : GpuTile) => GpuPhase) p (s tileB))
+    (fun (p : GpuPhase) => gpuTileRec (fun (t : GpuTile) => GpuPhase) (s tileA) p)
+def gpuPublish (s : GpuState) (t : GpuTile) : GpuPhase :=
+  gpuPhaseRec (fun (p : GpuPhase) => GpuPhase) gpuFresh gpuVisible gpuVisible gpuVisible (s t)
+def gpuWritable : GpuPhase -> Bit := gpuPhaseRec (fun (p : GpuPhase) => Bit) yes yes yes no
+def gpuReadable : GpuPhase -> Bit := gpuPhaseRec (fun (p : GpuPhase) => Bit) no no yes yes
+
+def gpuAdmit : GpuCode -> GpuState -> Bit := gpuCodeRec (fun (k : GpuCode) => GpuState -> Bit)
+  (fun (d : GpuReg) (s : GpuState) => yes)
+  (fun (d : GpuReg) (e : GpuExpr) (k : GpuCode) (r : GpuState -> Bit) => r)
+  (fun (c : GpuCell) (o : GpuWriteOrder) (x : GpuReg) (k : GpuCode) (r : GpuState -> Bit) => r)
+  (fun (t : GpuTile) (x : GpuReg) (k : GpuCode) (r : GpuState -> Bit) (s : GpuState) =>
+    andB (gpuWritable (s t)) (r (gpuMark s t gpuDirty)))
+  (fun (d : GpuReg) (t : GpuTile) (i : GpuReg) (k : GpuCode) (r : GpuState -> Bit) (s : GpuState) =>
+    andB (gpuReadable (s t)) (r (gpuMark s t gpuReading)))
+  (fun (k : GpuCode) (r : GpuState -> Bit) (s : GpuState) => r (gpuPublish s))
+  (fun (d x i : GpuReg) (k : GpuCode) (r : GpuState -> Bit) => r)
+def GpuSafe (k : GpuKernel) : Prop := Holds (gpuAdmit (gpuBody k) gpuStart)
+
+# Independent transition rules, not equality with the decision procedure.
+# The facts about post-state are pointwise, requiring no function axiom.
+def GpuWriteFrom (p : GpuPhase) : Prop := forall (P : GpuPhase -> Prop),
+  P gpuFresh -> P gpuDirty -> P gpuVisible -> P p
+def GpuReadFrom (p : GpuPhase) : Prop := forall (P : GpuPhase -> Prop), P gpuVisible -> P gpuReading -> P p
+def GpuFenceStep (p q : GpuPhase) : Prop := forall (P : GpuPhase -> GpuPhase -> Prop),
+  P gpuFresh gpuFresh -> P gpuDirty gpuVisible -> P gpuVisible gpuVisible -> P gpuReading gpuVisible -> P p q
+def GpuMarked (s u : GpuState) (t : GpuTile) (p : GpuPhase) : Prop :=
+  gpuTileRec (fun (x : GpuTile) => Prop)
+    (And (Eq GpuPhase (u tileA) p) (Eq GpuPhase (u tileB) (s tileB)))
+    (And (Eq GpuPhase (u tileB) p) (Eq GpuPhase (u tileA) (s tileA))) t
+
+theorem gpu_mark (s : GpuState) (t : GpuTile) (p : GpuPhase) : GpuMarked s (gpuMark s t p) t p :=
+  gpuTileInd (fun (x : GpuTile) => GpuMarked s (gpuMark s x p) x p)
+    (and_intro (eq_refl p) (eq_refl (s tileB))) (and_intro (eq_refl p) (eq_refl (s tileA))) t
+
+theorem gpu_fence (s : GpuState) (t : GpuTile) : GpuFenceStep (s t) (gpuPublish s t) :=
+  gpuPhaseInd (fun (p : GpuPhase) => GpuFenceStep p
+    (gpuPhaseRec (fun (x : GpuPhase) => GpuPhase) gpuFresh gpuVisible gpuVisible gpuVisible p))
+    (fun (P : GpuPhase -> GpuPhase -> Prop) (a : P gpuFresh gpuFresh) (b : P gpuDirty gpuVisible)
+      (c : P gpuVisible gpuVisible) (d : P gpuReading gpuVisible) => a)
+    (fun (P : GpuPhase -> GpuPhase -> Prop) (a : P gpuFresh gpuFresh) (b : P gpuDirty gpuVisible)
+      (c : P gpuVisible gpuVisible) (d : P gpuReading gpuVisible) => b)
+    (fun (P : GpuPhase -> GpuPhase -> Prop) (a : P gpuFresh gpuFresh) (b : P gpuDirty gpuVisible)
+      (c : P gpuVisible gpuVisible) (d : P gpuReading gpuVisible) => c)
+    (fun (P : GpuPhase -> GpuPhase -> Prop) (a : P gpuFresh gpuFresh) (b : P gpuDirty gpuVisible)
+      (c : P gpuVisible gpuVisible) (d : P gpuReading gpuVisible) => d) (s t)
+
+theorem gpu_write : forall (p : GpuPhase), Holds (gpuWritable p) -> GpuWriteFrom p :=
+  gpuPhaseInd (fun (p : GpuPhase) => Holds (gpuWritable p) -> GpuWriteFrom p)
+    (fun (ok : Holds yes) (P : GpuPhase -> Prop) (a : P gpuFresh) (b : P gpuDirty) (c : P gpuVisible) => a)
+    (fun (ok : Holds yes) (P : GpuPhase -> Prop) (a : P gpuFresh) (b : P gpuDirty) (c : P gpuVisible) => b)
+    (fun (ok : Holds yes) (P : GpuPhase -> Prop) (a : P gpuFresh) (b : P gpuDirty) (c : P gpuVisible) => c)
+    (fun (bad : Holds no) => holds_no bad (GpuWriteFrom gpuReading))
+
+theorem gpu_read : forall (p : GpuPhase), Holds (gpuReadable p) -> GpuReadFrom p :=
+  gpuPhaseInd (fun (p : GpuPhase) => Holds (gpuReadable p) -> GpuReadFrom p)
+    (fun (bad : Holds no) => holds_no bad (GpuReadFrom gpuFresh))
+    (fun (bad : Holds no) => holds_no bad (GpuReadFrom gpuDirty))
+    (fun (ok : Holds yes) (P : GpuPhase -> Prop) (a : P gpuVisible) (b : P gpuReading) => a)
+    (fun (ok : Holds yes) (P : GpuPhase -> Prop) (a : P gpuVisible) (b : P gpuReading) => b)
+
+# Relational semantics of the entire shared-memory trace. A witness supplies
+# legal next states for both banks, not guesses about a particular schedule.
+def GpuOrdered : GpuCode -> GpuState -> Prop := gpuCodeRec (fun (k : GpuCode) => GpuState -> Prop)
+  (fun (d : GpuReg) (s : GpuState) => Truth)
+  (fun (d : GpuReg) (e : GpuExpr) (k : GpuCode) (r : GpuState -> Prop) => r)
+  (fun (c : GpuCell) (o : GpuWriteOrder) (x : GpuReg) (k : GpuCode) (r : GpuState -> Prop) => r)
+  (fun (t : GpuTile) (x : GpuReg) (k : GpuCode) (r : GpuState -> Prop) (s : GpuState) =>
+    And (GpuWriteFrom (s t)) (Ex GpuState (fun (u : GpuState) => And (GpuMarked s u t gpuDirty) (r u))))
+  (fun (d : GpuReg) (t : GpuTile) (i : GpuReg) (k : GpuCode) (r : GpuState -> Prop) (s : GpuState) =>
+    And (GpuReadFrom (s t)) (Ex GpuState (fun (u : GpuState) => And (GpuMarked s u t gpuReading) (r u))))
+  (fun (k : GpuCode) (r : GpuState -> Prop) (s : GpuState) =>
+    Ex GpuState (fun (u : GpuState) => And (forall (t : GpuTile), GpuFenceStep (s t) (u t)) (r u)))
+  (fun (d x i : GpuReg) (k : GpuCode) (r : GpuState -> Prop) => r)
+
+def GpuAdmitted (k : GpuCode) : Prop := forall (s : GpuState), Holds (gpuAdmit k s) -> GpuOrdered k s
+theorem gpu_admission : forall (k : GpuCode), GpuAdmitted k := gpuCodeInd GpuAdmitted
+  (fun (d : GpuReg) (s : GpuState) (h : Holds yes) => truth)
+  (fun (d : GpuReg) (e : GpuExpr) (k : GpuCode) (ih : GpuAdmitted k) => ih)
+  (fun (c : GpuCell) (o : GpuWriteOrder) (x : GpuReg) (k : GpuCode) (ih : GpuAdmitted k) => ih)
+  (fun (t : GpuTile) (x : GpuReg) (k : GpuCode) (ih : GpuAdmitted k) (s : GpuState)
+      (h : Holds (gpuAdmit (gpuPut t x k) s)) =>
+    let a := gpuWritable (s t); let u := gpuMark s t gpuDirty; let b := gpuAdmit k u;
+    let ok := mp (Holds (andB a b)) (And (Holds a) (Holds b)) (holds_andB a b) h;
+    let next := fun (v : GpuState) => And (GpuMarked s v t gpuDirty) (GpuOrdered k v);
+    @and_intro (GpuWriteFrom (s t)) (Ex GpuState next)
+      (gpu_write (s t) (@and_left (Holds a) (Holds b) ok))
+      (@ex_intro GpuState next u (@and_intro (GpuMarked s u t gpuDirty) (GpuOrdered k u)
+        (gpu_mark s t gpuDirty) (ih u (@and_right (Holds a) (Holds b) ok)))))
+  (fun (d : GpuReg) (t : GpuTile) (i : GpuReg) (k : GpuCode) (ih : GpuAdmitted k) (s : GpuState)
+      (h : Holds (gpuAdmit (gpuGet d t i k) s)) =>
+    let a := gpuReadable (s t); let u := gpuMark s t gpuReading; let b := gpuAdmit k u;
+    let ok := mp (Holds (andB a b)) (And (Holds a) (Holds b)) (holds_andB a b) h;
+    let next := fun (v : GpuState) => And (GpuMarked s v t gpuReading) (GpuOrdered k v);
+    @and_intro (GpuReadFrom (s t)) (Ex GpuState next)
+      (gpu_read (s t) (@and_left (Holds a) (Holds b) ok))
+      (@ex_intro GpuState next u (@and_intro (GpuMarked s u t gpuReading) (GpuOrdered k u)
+        (gpu_mark s t gpuReading) (ih u (@and_right (Holds a) (Holds b) ok)))))
+  (fun (k : GpuCode) (ih : GpuAdmitted k) (s : GpuState) (h : Holds (gpuAdmit k (gpuPublish s))) =>
+    @ex_intro GpuState (fun (v : GpuState) => And (forall (t : GpuTile), GpuFenceStep (s t) (v t)) (GpuOrdered k v))
+      (gpuPublish s) (@and_intro (forall (t : GpuTile), GpuFenceStep (s t) (gpuPublish s t))
+        (GpuOrdered k (gpuPublish s)) (gpu_fence s) (ih (gpuPublish s) h)))
+  (fun (d x i : GpuReg) (k : GpuCode) (ih : GpuAdmitted k) => ih)
