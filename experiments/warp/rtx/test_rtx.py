@@ -1,5 +1,6 @@
 """No provider requests or GPU. Use the pinned dependencies from rent.py."""
 
+import json
 import os
 import tempfile
 import unittest
@@ -12,10 +13,30 @@ from unittest.mock import patch
 from fixtures import expected, inputs, reference, verify
 from link import digest, typed
 from rent import claim, guard, quote
+from report import audit
 from window import LIMIT, METHODS, MODES, ROUNDS, WINDOWS, Window
 
 
 class Contracts(unittest.TestCase):
+    def test_matrix(self):
+        data = Path(__file__).with_name("matrix.jsonl").read_bytes()
+        self.assertEqual(
+            digest(data),
+            "121fa9eac131fd2eee887fdd5cfba612c8599122f52ecf9d3a81f61160ca9eed",
+        )
+        header, *rows = map(json.loads, data.splitlines())
+        self.assertEqual(sum(map(len, audit(header, rows).values())), 384)
+        for broken in (rows[:-1], rows[::-1], [{**rows[0], "device_ns": 0}, *rows[1:]]):
+            with self.assertRaises(ValueError):
+                audit(header, broken)
+        with tempfile.TemporaryDirectory(dir=os.environ["JCODE_SCRATCH_DIR"]) as path:
+            cmd = reference(Path(path))
+            for w in WINDOWS:
+                recorded = header["verified"][w.name]
+                self.assertEqual(
+                    verify(cmd, w, inputs(w), recorded["output"]), recorded
+                )
+
     def test_budget(self):
         rates = {
             "gpu_hour_cost_rtx6000": "3.39",
