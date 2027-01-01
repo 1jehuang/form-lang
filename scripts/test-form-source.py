@@ -690,6 +690,22 @@ def first : forall (A : Type) (x y : A), A := fun (A : Type) (x y : A) => x
     check(count + '1' + twice, 'iter failed type checking')
     check(count + '65536', 'invalid term syntax')
     check(count + '2x', 'invalid term syntax')
+    # Compare with ordinary unary iteration, not a second decimal literal.
+    for value in (63, 64, 65, 79, 80, 256, 513):
+        explicit = 'fun (X : Type1) (f : X -> X) (z : X) => ' + 'f (' * value + 'z' + ')' * value
+        subject = (count + str(value) + '\ndef iterated : Count := ' + explicit + '\n'
+                   'theorem exact (P : Count -> Prop) (h : P iterated) : P n := h\n')
+        check(subject)
+        check(subject.replace('f (z)', 'z'), 'exact failed type checking')
+    # Inference has 4096 binder slots. Replaying a let under the full
+    # remaining 4093 must still need only the three binders X, f and z.
+    implicit = (count.splitlines()[0] + '\n'
+                'def ident : forall {T : Type3}, T -> T := fun (T : Type3) (t : T) => t\n')
+    group = '(' + 'x ' * 4093 + ': Count)'
+    for alias, tail in (('', '64'), ('let k := 64; ', 'k')):
+        check(implicit + f'def deep : forall {group}, ident Count := {alias}fun {group} => {tail}\n')
+    check(implicit + 'def marked : (fun (T : Type{succ(u)}) => Count) Type{u} := 64\n'
+          f'def deep : forall {group}, ident Count := fun {group} => marked.{{0}}\n')
     alias = ('theorem alias (A : Type) (x z : A) (P : A -> Prop) (h : P x) : P x := '
              'let y : A := x; have hy : P y := h; hy')
     check(alias)
@@ -1602,10 +1618,22 @@ inductive Trail : Count -> Prop where
                error='invalid system declaration')
 
     emit = 'system\nmachine mov $@{Block_tag},%rax\nmachine mov $@{Block_size},%rcx\n'
-    for origin in (0, 432, 1080, 8191):
+    for origin in (0, 63, 64, 65, 79, 80, 432, 1080, 4396, 8191):
         absolute = f'layout Block at {origin} where tag : 1\n'
         assert native(emit + absolute, '--assembly') == (
             f'mov ${origin},%rax\nmov ${origin + 1},%rcx\n'.encode())
+        # Check both the term declarations and the independent assembly.
+        facts = (absolute + offsets.split('theorem dataAt')[0] +
+                 f'theorem start : At Block_tag {origin} := same Block_tag\n'
+                 f'theorem end : At Block_size {origin + 1} := same Block_size\n')
+        check(facts, imported=2)
+        check(facts.replace(f'Block_size {origin + 1}', f'Block_size {origin}'), 'end failed')
+    # 65 unrelated large unary expansions used to exhaust the entire
+    # hosted action frame before any proof could be checked.
+    fields = '; '.join(f'b{i} : 1' for i in range(64))
+    header = f'layout Late at 8128 where {fields}\n' + offsets.split('theorem dataAt')[0]
+    check(header + 'theorem last : At Late_b63 8191 := same Late_b63\n', imported=65)
+    check(header + 'theorem last : At Late_b63 8190 := same Late_b63\n', 'last failed')
     for origin, width in ((8192, 1), (8191, 2), ('01', 1)):
         native(emit + f'layout Block at {origin} where tag : {width}\n', '--assembly',
                error='invalid or excessive native byte layout')

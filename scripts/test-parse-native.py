@@ -208,6 +208,27 @@ def depth_limits(root):
     print('PASS: exact core (128) and live (4096) depth limits and rejection without a partial frame')
 
 
+def counts(root):
+    # Audit the actual serialized actions, including the shifted variables
+    # under g and y. At the upper bound the direct surface term is too deep.
+    pair = struct.Struct('<QQ').pack
+    var = lambda i: pair(1, i)
+    enter, arrow, close, apply = (pair(i, 0) for i in (3, 4, 5, 6))
+    prefix = pair(0, 1) + pair(0, 2) + enter + var(1) + enter + var(2) + arrow + enter + var(2) + enter
+    for value in (0, 1, 63, *range(64, 81), 4396, 8192, 65535):
+        if value < 64:
+            body = var(2)*value + var(1) + apply*value
+        else:
+            q, r = divmod(value, 16)
+            body = (var(3) + enter + var(4) + arrow + enter + var(1)*q + var(3)*r + var(2) +
+                    apply*(q+r) + close + var(3) + enter + var(3)*16 + var(1) + apply*16 + close + apply)
+        code = prefix + body + close*3 + pair(7, 0)
+        source = f'def x : Type := {value}'.encode()
+        frame = native.parse_terms(source, COMPILER, root, [])
+        assert frame == struct.pack('<Q', len(code)//16) + code, value
+    print('PASS: compact Count frame, both thresholds, all residues and maximum literal')
+
+
 def test(root):
     def parse(source):
         return native.parse_terms(source, COMPILER, root, [])
@@ -240,6 +261,7 @@ def test(root):
             raise AssertionError(f'unexpectedly parsed {line[:70]!r}')
     print('PASS: native parser matches reference bytes and rejects malformed terms')
     depth_limits(root)
+    counts(root)
     reflection(root)
     byte_reflection(root)
     byte_guest(root)

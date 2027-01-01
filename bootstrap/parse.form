@@ -1615,10 +1615,37 @@ finish:
 [524287] = out - 1048576
 goto halt
 # Closed Church Count: Type1 OPEN (X OPEN X PI) OPEN X OPEN,
-# n copies of f, z, n applications and three lambda closes.
+# followed by iteration and three lambda closes. Use blocks of 16
+# for large counts, notably offsets of fields in generated layouts.
+# For v = 16*q+r the body (under X, f, z) is the ordinary term
+#   (fun (g : X -> X) => g^q (f^r z)) (fun (y : X) => f^16 y)
+# It has the same beta normal form as the small, direct encoding.
 count_atom:
 val = [tok + 1]
+width = 0
+if val < 64 goto count_small
+# A composed iterator needs one more internal binder. Restrict it to
+# a complete definition RHS. In particular a let alias can be replayed
+# under 4093 binders even when its own lexical scope is empty.
+# Level specialization can also inline a global under those binders.
+if [4901] != 0 goto count_small
+if decl != 7 goto count_small
+if stack != 15200004 goto count_small
+if [stack - 4] != 2 goto count_small
+if out != [heap + 1] goto count_small
+if [tok + 3] == 10 goto count_divide
+if [tok + 3] != 0 goto count_small
+count_divide:
+val = val - 16
+width = width + 1
+if val >= 16 goto count_divide
+# 9 outer entries, 5 to bind g, 1 for z, 1 to close g, 2 to bind y,
+# 33 for f^16 y, 1 close, 1 apply, 3 closes. Charge before any write.
+n = n + 56 + width + width + val + val
+goto count_header
+count_small:
 n = n + 13 + val + val
+count_header:
 if n > budget goto invalid
 [out] = 0
 [out + 1] = 2
@@ -1639,26 +1666,79 @@ if n > budget goto invalid
 [out + 16] = 3
 [out + 17] = 0
 out = out + 18
+if width == 0 goto direct_count
+# g : X -> X, with X at index 3 before the anonymous arrow binder.
+[out] = 1
+[out + 1] = 3
+[out + 2] = 3
+[out + 3] = 0
+[out + 4] = 1
+[out + 5] = 4
+[out + 6] = 4
+[out + 7] = 0
+[out + 8] = 3
+[out + 9] = 0
+out = out + 10
+slot = width
+count_g:
+[out] = 1
+[out + 1] = 1
+out = out + 2
+slot = slot - 1
+if slot != 0 goto count_g
+# Under g (as under y), f has index 3. Here z has index 2.
+key = 3
+ch = 2
+slot = val
+val = val + width
+goto count_f
+direct_count:
+key = 2
+ch = 1
 slot = val
 count_f:
 if slot == 0 goto count_z
 [out] = 1
-[out + 1] = 2
+[out + 1] = key
 out = out + 2
 slot = slot - 1
 goto count_f
 count_z:
 [out] = 1
-[out + 1] = 1
+[out + 1] = ch
 out = out + 2
-ch = 3
 count_apply:
-if val == 0 goto wrap_image
+if val == 0 goto count_finish
 [out] = 6
 [out + 1] = 0
 out = out + 2
 val = val - 1
 goto count_apply
+count_finish:
+if width == 0 goto count_done
+if ch == 1 goto count_join
+# Close g and open y : X. Reuse the same loop for f^16 y.
+[out] = 5
+[out + 1] = 0
+[out + 2] = 1
+[out + 3] = 3
+[out + 4] = 3
+[out + 5] = 0
+out = out + 6
+ch = 1
+slot = 16
+val = 16
+goto count_f
+count_join:
+[out] = 5
+[out + 1] = 0
+[out + 2] = 6
+[out + 3] = 0
+out = out + 4
+width = 0
+count_done:
+ch = 3
+goto wrap_image
 
 # Closed right fold, one row per ISA quad or per byte. The seven binders
 # (W I even odd zero row nil), nil and seven closes cost 31 + 3*width
