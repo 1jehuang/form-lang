@@ -1,0 +1,148 @@
+import OverlaySites
+import LoadedSteps
+import ByteRam
+
+# rfOverlay's find guard reloads the match pointer from its home, then
+# reads start at displacement zero. Only start is spilled, at RBP-40.
+def ofPtr (r u : SpMap) : Nat := srLoad u (swSub (r eight) ib20) eight
+def ofSlot (r : SpMap) : Nat := swSub (r eight) ib28
+def ofMem (r u : SpMap) : SpMap := srStore u (ofSlot r) eight zero
+
+theorem ofReload (r u : SpMap) : Eq Nat (srLoad (ofMem r u) (ofSlot r) eight) zero :=
+  brRead u (ofSlot r) zero (pow2_pos swWidth)
+theorem ofOutside (r u : SpMap) (p : Nat) (outside : SrOutside p (ofSlot r) eight) :
+    Eq Nat (ofMem r u p) (u p) := srStore_outside u p eight (ofSlot r) zero outside
+
+# Retain even the overwritten register writes. The pointer comes from
+# entry RAM, so the result map does not depend on a separate witness.
+def ofFlags (r u : SpMap) : SpMap :=
+  let start := upd (upd r zero (ofPtr r u)) zero zero;
+  sxFlags (upd (upd start zero zero) one zero)
+def ofLeave (r u : SpMap) : SpMap :=
+  upd (upd (upd (ofFlags r u) zero zero) seven (swAdd (r eight) eight)) eight (srLoad u (r eight) eight)
+def ofRegs (r u : SpMap) : SpMap := upd (ofLeave r u) seven (swAdd (swAdd (r eight) eight) eight)
+
+theorem ofRax (r u : SpMap) : Eq Nat (ofRegs r u zero) zero := refl Nat zero
+theorem ofRbp (r u : SpMap) : Eq Nat (ofRegs r u eight) (srLoad u (r eight) eight) :=
+  refl Nat (srLoad u (r eight) eight)
+theorem ofRsp (r u : SpMap) : Eq Nat (ofRegs r u seven) (swAdd (swAdd (r eight) eight) eight) :=
+  refl Nat (swAdd (swAdd (r eight) eight) eight)
+theorem ofExtra (r u : SpMap) (i : Nat) : Eq Nat (ofRegs r u (add i ib0b)) (r (add i ib0b)) :=
+  refl Nat (r (add i ib0b))
+
+# Expose the real RET link check. A bad address leaves both stacks at
+# their pre-RET positions and faults at the RET instruction itself.
+theorem ofRet (next : Nat) (tail : NList) (r u world ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (ok : Bit) (test : Eq Bit (beq (ip next) (srLoad u (r seven) eight)) ok) :
+    Eq SpConfig (blHead (cons next tail) ib23 r u world ip raw env ovT35)
+      (pick SpConfig ok (blAtSite tail next (upd r seven (swAdd (r seven) eight)) u world)
+        (spconfig ib23 (cons next tail) (spstate r u world) yes yes)) :=
+  let saved := srLoad u (r seven) eight;
+  let a := upd r seven (swAdd (r seven) eight);
+  let good := spresult (spstate a u world) ib30 saved no no no;
+  let bad := spresult (spstate r u world) ib30 zero no yes no;
+  let start := blAtSite (cons next tail) ib23 r u world;
+  let fetch := sxFetch (fun (i : Nat) => ovT35);
+  let run := fun (b : Bit) =>
+    let eval := fun (c : SpConfig) (tag : MeTag) (bytes : NList) => pick SpResult b good bad;
+    shFinal (spRun (spMachine fetch eval blQuiet env) one start);
+  let end := fun (b : Bit) => pick SpConfig b (blAtSite tail next a u world)
+    (spconfig ib23 (cons next tail) (spstate r u world) yes yes);
+  trans SpConfig (run (beq (ip next) saved)) (run ok) (end ok)
+    (congr Bit SpConfig run (beq (ip next) saved) ok test)
+    (bitInd (fun (b : Bit) => Eq SpConfig (run b) (end b)) (refl SpConfig (end yes)) (refl SpConfig (end no)) ok)
+
+# Sites 19..25 and 33..35. The branch is decided by CMP on the reload,
+# not by a supplied flag. Both saved words are read through the spill.
+theorem ofWalk (code : SxCode) (sites : OvCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (next : Nat) (tail : NList) (r u world : SpMap) (ptr : Nat)
+    (home : Eq Nat (ofPtr r u) ptr) (hEmpty : Eq Nat (srLoad u (swAdd ptr zero) eight) zero)
+    (saveSafe : BlApart (r eight) (ofSlot r)) (linkSafe : BlApart (swAdd (r eight) eight) (ofSlot r))
+    (ok : Bit) (test : Eq Bit (beq (ip next) (srLoad u (swAdd (r eight) eight) eight)) ok) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) ib0a
+      (blAtSite (cons next tail) ib13 r u world)))
+      (pick SpConfig ok (blAtSite tail next (ofRegs r u) (ofMem r u) world)
+        (spconfig ib23 (cons next tail) (spstate (ofLeave r u) (ofMem r u) world) yes yes)) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let chain := cons next tail;
+  let at := fun (pc : Nat) (a m : SpMap) => blAtSite chain pc a m world;
+  let edge := fun (pc : Nat) (a m : SpMap) => blPeek chain code pc a m world ip raw env;
+  let data := ofMem r u;
+  let start := fun (p : Nat) => srLoad u (swAdd p zero) eight;
+  let read := symm Nat (ofPtr r u) ptr home (fun (p : Nat) => Eq Nat (start p) zero) hEmpty;
+  let saved := srLoad u (r eight) eight;
+  let top := swAdd (r eight) eight;
+  let addr := srLoad u top eight;
+  let frame := blMiss u (r eight) (ofSlot r) zero saved saveSafe (refl Nat saved);
+  let link := blMiss u top (ofSlot r) zero addr linkSafe (refl Nat addr);
+  let valid := trans Bit (beq (ip next) (srLoad data top eight)) (beq (ip next) addr) ok
+    (congr Nat Bit (beq (ip next)) (srLoad data top eight) addr link) test;
+  let r20 := upd r zero (ofPtr r u);
+  let r21 := upd r20 zero zero;
+  let r23 := upd r21 zero zero;
+  let r24 := upd r23 one zero;
+  let r25 := ofFlags r u;
+  let r34 := upd r25 zero zero;
+  let r35 := ofLeave r u;
+  let c19 := at ib13 r u;
+  let c20 := at ib14 r20 u;
+  let c21 := at ib15 r21 u;
+  let c22 := at ib16 r21 data;
+  let c23 := at ib17 r23 data;
+  let c24 := at ib18 r24 data;
+  let c25 := at ib19 r25 data;
+  let c33 := at ib21 r25 data;
+  let c34 := at ib22 r34 data;
+  let c35 := at ib23 r35 data;
+  let end := pick SpConfig ok (blAtSite tail next (ofRegs r u) data world)
+    (spconfig ib23 chain (spstate r35 data world) yes yes);
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e19 := edge ib13 r u ovT19 c20 (OvCode_s19 code sites) (refl SpConfig c20);
+  let e20 := edge ib14 r20 u ovT20 c21 (OvCode_s20 code sites)
+    (congr Nat SpConfig (fun (x : Nat) => at ib15 (upd r20 zero x) u) (start (ofPtr r u)) zero read);
+  let e21 := edge ib15 r21 u ovT21 c22 (OvCode_s21 code sites) (refl SpConfig c22);
+  let e22 := edge ib16 r21 data ovT22 c23 (OvCode_s22 code sites)
+    (congr Nat SpConfig (fun (x : Nat) => at ib17 (upd r21 zero x) data)
+      (srLoad data (ofSlot r) eight) zero (ofReload r u));
+  let e23 := edge ib17 r23 data ovT23 c24 (OvCode_s23 code sites) (refl SpConfig c24);
+  let e24 := edge ib18 r24 data ovT24 c25 (OvCode_s24 code sites) (refl SpConfig c25);
+  let e25 := edge ib19 r25 data ovT25 c33 (OvCode_s25 code sites) (refl SpConfig c33);
+  let e33 := edge ib21 r25 data ovT33 c34 (OvCode_s33 code sites) (refl SpConfig c34);
+  let e34 := edge ib22 r34 data ovT34 c35 (OvCode_s34 code sites)
+    (congr Nat SpConfig (fun (x : Nat) => at ib23 (upd (upd r34 seven top) eight x) data)
+      (srLoad data (r eight) eight) saved frame);
+  let e35 := edge ib23 r35 data ovT35 end (OvCode_s35 code sites)
+    (ofRet next tail r35 data world ip raw env ok valid);
+  blStep step post ib09 c19 c20 e19
+    (blStep step post eight c20 c21 e20
+    (blStep step post seven c21 c22 e21
+    (blStep step post six c22 c23 e22
+    (blStep step post five c23 c24 e23
+    (blStep step post four c24 c25 e24
+    (blStep step post three c25 c33 e25
+    (blStep step post two c33 c34 e33
+    (blStep step post one c34 c35 e34 e35))))))))
+
+theorem ofFind (code : SxCode) (sites : OvCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (next : Nat) (tail : NList) (r u world : SpMap) (ptr : Nat)
+    (home : Eq Nat (srLoad u (swSub (r eight) ib20) eight) ptr)
+    (hEmpty : Eq Nat (srLoad u (swAdd ptr zero) eight) zero)
+    (saveSafe : BlApart (r eight) (swSub (r eight) ib28))
+    (linkSafe : BlApart (swAdd (r eight) eight) (swSub (r eight) ib28))
+    (link : Eq Nat (srLoad u (swAdd (r eight) eight) eight) (ip next)) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) ib0a
+      (blAtSite (cons next tail) ib13 r u world)))
+      (blAtSite tail next (ofRegs r u) (ofMem r u) world) :=
+  let saved := srLoad u (swAdd (r eight) eight) eight;
+  ofWalk code sites ip raw env next tail r u world ptr home hEmpty saveSafe linkSafe yes
+    (beq_complete (ip next) saved (symm Nat saved (ip next) link))
+
+theorem ofReject (code : SxCode) (sites : OvCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (next : Nat) (tail : NList) (r u world : SpMap) (ptr : Nat)
+    (home : Eq Nat (ofPtr r u) ptr) (hEmpty : Eq Nat (srLoad u (swAdd ptr zero) eight) zero)
+    (saveSafe : BlApart (r eight) (ofSlot r)) (linkSafe : BlApart (swAdd (r eight) eight) (ofSlot r))
+    (wrong : Eq Bit (beq (ip next) (srLoad u (swAdd (r eight) eight) eight)) no) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) ib0a
+      (blAtSite (cons next tail) ib13 r u world)))
+      (spconfig ib23 (cons next tail) (spstate (ofLeave r u) (ofMem r u) world) yes yes) :=
+  ofWalk code sites ip raw env next tail r u world ptr home hEmpty saveSafe linkSafe no wrong

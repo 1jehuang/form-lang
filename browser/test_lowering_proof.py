@@ -34,12 +34,12 @@ class LoweringProofTest(unittest.TestCase):
         cls.proofs.mkdir()
         machine.stage(cls.proofs, cls.source)
 
-    def test_checked_publication_and_rectangle(self):
+    def test_checked_lowerings(self):
         lowering_proof.check(self.proofs, self.source, self.pin, self.procs)
 
     def check_rectangle(self, source, pin, procs):
         # Isolate the real failing root in the negative tests. The normal
-        # positive run above must always execute both semantic jobs.
+        # positive run above must always execute all semantic jobs.
         profile = lowering_proof._stage(self.proofs, source, pin)
         lowering_proof._rectangle(self.proofs, source, profile, procs)
 
@@ -58,7 +58,9 @@ class LoweringProofTest(unittest.TestCase):
         pin = self.repin(source, (source / 'Profile.form').read_bytes())
         with patch.object(lowering_proof, 'PIN', digest.hexdigest()), \
                 self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
-            if module.startswith('Fill'):
+            if module.startswith('Overlay'):
+                self.check_overlay(source, pin, self.procs)
+            elif module.startswith('Fill'):
                 self.check_rectangle(source, pin, self.procs)
             else:
                 lowering_proof.check(self.proofs, source, pin, self.procs)
@@ -113,6 +115,64 @@ class LoweringProofTest(unittest.TestCase):
     def test_raster_guard(self):
         self.check_changed_term('RasterGuard', 'rgBranch',
                                 'pick Nat (beq v zero) ib21 ib0c', 'pick Nat (beq v one) ib21 ib0c')
+
+    def check_overlay(self, source, pin, procs):
+        profile = lowering_proof._stage(self.proofs, source, pin)
+        lowering_proof._overlay(self.proofs, source, profile, procs)
+
+    def test_overlay_loaded_operands(self):
+        # Jump past PUSH, skip the find guard, use the wrong pointer
+        # home, or alter the result. Change the witness and RX together.
+        for proc, j, old, new, goal in (
+                ('rfRaster', 25, 0xffffff0a, 0xffffff0b, 'ocRaw'),
+                ('rfOverlay', 14, 0x11, 0x15, 'ovEntryLocal'),
+                ('rfOverlay', 19, 0xe0, 0xe8, 'ovPointerEncoding'),
+                ('rfOverlay', 25, 0x1d, 0x24, 'ovFindLocal'),
+                ('rfOverlay', 33, 0, 1, 'ovResultEncoding')):
+            with self.subTest(proc=proc, site=j):
+                wrong = self.changed_operand(proc, j, old, new)
+                machine.verify(lowering_proof._overlay_image(self.proofs, wrong))
+                with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
+                    self.check_overlay(self.source, self.pin, wrong)
+
+    def test_overlay_source_guard(self):
+        source = self.work / 'overlay-guard'
+        shutil.copytree(self.source, source)
+        display = source / 'Display.form'
+        text = display.read_bytes()
+        guard = b'if b == 0 goto find\n'
+        self.assertEqual(text.count(guard), 1)
+        display.write_bytes(text.replace(guard, b'if b == 1 goto find\n'))
+        profile = (source / 'Profile.form').read_bytes()
+        row = b'eq x3 (n 0x0) (j1 x1 x4) (c1 x1 x2 x3'
+        self.assertEqual(profile.count(row), 1)
+        pin = self.repin(source, profile.replace(row, row.replace(b'0x0', b'0x1')))
+        with self.assertRaisesRegex(ValueError, 'declaration osIdle failed type checking'):
+            self.check_overlay(source, pin, self.procs)
+
+    def test_overlay_continuation(self):
+        self.check_changed_term('OverlayCall', 'ocEnter',
+                                '(ocMem r u (ip ib3e)) world) :=', '(ocMem r u (ip ib3d)) world) :=')
+
+    def test_overlay_observes_returned_ram(self):
+        self.check_changed_term('OverlayRun', 'ojRam',
+                                'Eq SpMap (gdRam end) (odOut r m link)', 'Eq SpMap m (odOut r m link)')
+
+    def test_overlay_inventory(self):
+        with self.assertRaisesRegex(ValueError, 'missing or repeated rfOverlay'):
+            self.check_overlay(self.source, self.pin, [p for p in self.procs if p.name != 'rfOverlay'])
+        source = self.work / 'overlay-inventory'
+        shutil.copytree(self.source, source)
+        profile = (source / 'Profile.form').read_bytes()
+        cut, = re.findall(rb'(?m)^cut slRange scalar .*\n', profile)
+        pin = self.repin(source, profile.replace(cut, b''), b'Selection')
+        with self.assertRaisesRegex(ValueError, 'reordered slRange source obligations'):
+            self.check_overlay(source, pin, self.procs)
+        (source / 'Profile.form').write_bytes(profile)
+        selection = source / 'Selection.form'
+        selection.write_bytes(selection.read_bytes() + b'\n')
+        with self.assertRaisesRegex(ValueError, 'changed Selection'):
+            self.check_overlay(source, self.pin, self.procs)
 
     def test_fill_loaded_operands(self):
         # Near JE, count load, ink load, both rel8 backedges, pitch load

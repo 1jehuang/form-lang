@@ -1,0 +1,118 @@
+import OverlayImage
+import LoadedSteps
+
+# rfRaster site 25 is ordinal 61 in the full image. The linker passes the
+# byte after e8 0a ff ff ff to its signed relative-address decoder.
+def ocTo (target : Nat) : SxSite := sxOrd so_C target ib30 (ice8 (ic0a (icff (icff (icff nil)))))
+def ocCall : SxSite := ocTo zero
+def ocRel (ip : Nat) : Nat := encRel32 ip ib0a ibff ibff ibff
+
+# Cut at the quotation's site-25 boundary. Retain the relocation map of
+# the whole image and skip unrelated sites before resolving the CALL.
+def ocBefore : SeImage := bmImage (rsTake op_pp1_0 ib19) op_dd1_0
+def ocAfter : SeImage := bmImage op_pp1_25 op_dd1_25
+def ocPublish : SeImage := bmImage op_pp2_0 op_dd2_0
+def ocFront : SeImage := seAppend opFront ocBefore
+def ocTail : SeImage := seAppend ocAfter ocPublish
+
+theorem ocAssoc (y z : SeImage) : forall (x : SeImage),
+    Eq SeImage (seAppend x (seAppend y z)) (seAppend (seAppend x y) z) :=
+  let P := fun (x : SeImage) => Eq SeImage (seAppend x (seAppend y z)) (seAppend (seAppend x y) z);
+  seInd P (refl SeImage (seAppend y z)) (fun (s : SeSite) (x : SeImage) (ih : P x) =>
+    congr SeImage SeImage (sePush s) (seAppend x (seAppend y z)) (seAppend (seAppend x y) z) ih)
+
+theorem ocSplit : Eq SeImage (bmImage op_pp1_0 op_dd1_0) (seAppend ocBefore ocAfter) :=
+  refl SeImage (bmImage op_pp1_0 op_dd1_0)
+theorem ocView : Eq SeImage opImage (seAppend ocFront ocTail) :=
+  let mid := seAppend ocBefore ocTail;
+  let raster := trans SeImage opRaster (seAppend (seAppend ocBefore ocAfter) ocPublish) mid
+    (congr SeImage SeImage (fun (r : SeImage) => seAppend r ocPublish) (bmImage op_pp1_0 op_dd1_0)
+      (seAppend ocBefore ocAfter) ocSplit)
+    (symm SeImage mid (seAppend (seAppend ocBefore ocAfter) ocPublish) (ocAssoc ocAfter ocPublish ocBefore));
+  trans SeImage opImage (seAppend opFront mid) (seAppend ocFront ocTail)
+    (congr SeImage SeImage (seAppend opFront) opRaster mid raster) (ocAssoc ocBefore ocTail opFront)
+theorem ocCount : Eq Nat (clCount ocFront) ib3d := refl Nat ib3d
+theorem ocWidth : Eq Nat (siLength (seText ocFront)) ibf1 := refl Nat ibf1
+
+# Move the instruction and its following IP across the same prefix. Only
+# emitted bytes contribute to the IP, independent of the target lookup.
+def OcAt (d : SpMap) (P : SxSite -> Nat -> Prop) (l : SeImage) (b j : Nat) : Prop :=
+  let i := seResolve d l b;
+  P (siCode i j) (siIp b i (succ j))
+
+theorem ocSkip (r : SeImage) (d : SpMap) (P : SxSite -> Nat -> Prop) : forall (l : SeImage) (b : Nat),
+    OcAt d P r (clEnd l b) zero -> OcAt d P (seAppend l r) b (clCount l) :=
+  let Q := fun (l : SeImage) => forall (b : Nat),
+    OcAt d P r (clEnd l b) zero -> OcAt d P (seAppend l r) b (clCount l);
+  seInd Q (fun (b : Nat) (h : OcAt d P r b zero) => h)
+    (fun (s : SeSite) (l : SeImage) (ih : Q l) (b : Nat) (h : OcAt d P r (clEnd (sePush s l) b) zero) =>
+      let p := siCount b (seBytes s);
+      let z := seResolve d (seAppend l r) p;
+      let j := clCount l;
+      symm NList (siBytes (sePlace p d s)) (seBytes s) (sePlacedBytes p d s)
+        (fun (x : NList) => P (siCode z j) (siIp (siCount b x) z (succ j))) (ih p h))
+
+theorem ocCut (b : Nat) (d : SpMap) (P : SxSite -> Nat -> Prop)
+    (head : OcAt d P ocTail (add b ibf1) zero) : OcAt d P opImage b ib3d :=
+  let q := seAppend ocFront ocTail;
+  let end := ocWidth (fun (n : Nat) => Eq Nat (clEnd ocFront b) (add b n)) (clWidth ocFront b);
+  symm SeImage opImage q ocView (fun (l : SeImage) => OcAt d P l b ib3d)
+    (ocCount (OcAt d P q b) (ocSkip ocTail d P ocFront b
+      (symm Nat (clEnd ocFront b) (add b ibf1) end (fun (p : Nat) => OcAt d P ocTail p zero) head)))
+
+theorem ocRaw (b : Nat) (d : SpMap) :
+    Eq SxSite (siCode (seResolve d opImage b) ib3d) (ocTo (d (ocRel (add b ibf6)))) :=
+  let site := ocTo (d (ocRel (add b ibf6)));
+  ocCut b d (fun (s : SxSite) (ip : Nat) => Eq SxSite s site) (refl SxSite site)
+
+theorem ocReturnIp (b : Nat) (d : SpMap) :
+    Eq Nat (siIp b (seResolve d opImage b) ib3e) (add b ibf6) :=
+  ocCut b d (fun (s : SxSite) (ip : Nat) => Eq Nat ip (add b ibf6)) (refl Nat (add b ibf6))
+
+theorem ocSigned (ip : Nat) : Eq Nat (ocRel ip) (swSub ip ibf6) := refl Nat (swSub ip ibf6)
+
+# The initial word is in range, and each predecessor needed to cancel the
+# displacement is applied to a successor. In particular b may be zero.
+theorem ocCancel (x : Nat) : forall (n b : Nat),
+    Eq Nat (swWord x) (add b n) -> Eq Nat (swSub x n) b :=
+  let P := fun (n : Nat) => forall (b : Nat), Eq Nat (swWord x) (add b n) -> Eq Nat (swSub x n) b;
+  natInd P (fun (b : Nat) (h : Eq Nat (swWord x) b) => h)
+    (fun (n : Nat) (ih : P n) (b : Nat) (h : Eq Nat (swWord x) (add b (succ n))) =>
+      congr Nat Nat swPred (swSub x n) (succ b)
+        (ih (succ b) (trans Nat (swWord x) (succ (add b n)) (add (succ b) n) h
+          (symm Nat (add (succ b) n) (succ (add b n)) (succ_add n b)))))
+
+theorem ocTarget (b : Nat) (fits : Lt (add b ibf6) swBase) :
+    Eq Nat (ocRel (add b ibf6)) b :=
+  let ip := add b ibf6;
+  trans Nat (ocRel ip) (swSub ip ibf6) b (ocSigned ip) (ocCancel ip ibf6 b (arWord ip fits))
+
+theorem ocLinked (b : Nat) (fits : Lt (add b ibf6) swBase) :
+    Eq SxSite (siCode (seLink b opImage) ib3d) ocCall :=
+  let d := seLookup b opImage;
+  let addr := ocRel (add b ibf6);
+  let dest := trans Nat (d addr) (d b) zero (congr Nat Nat d addr b (ocTarget b fits)) (clAtStart opImage b);
+  dest (fun (i : Nat) => Eq SxSite (siCode (seLink b opImage) ib3d) (ocTo i)) (ocRaw b d)
+
+theorem ocLoadedCall (m : SpMap) (b : Nat) (loaded : GbAt b opText m) (fits : Lt (add b ibf6) swBase) :
+    Eq SxSite (siCode (opLoaded m b) ib3d) ocCall :=
+  symm SiImage (opLoaded m b) (seLink b opImage) (opLoad m b loaded)
+    (fun (l : SiImage) => Eq SxSite (siCode l ib3d) ocCall) (ocLinked b fits)
+
+theorem ocLoadedReturnIp (m : SpMap) (b : Nat) (loaded : GbAt b opText m) :
+    Eq Nat (siIp b (opLoaded m b) ib3e) (add b ibf6) :=
+  symm SiImage (opLoaded m b) (seLink b opImage) (opLoad m b loaded)
+    (fun (l : SiImage) => Eq Nat (siIp b l ib3e) (add b ibf6)) (ocReturnIp b (seLookup b opImage))
+
+def ocBase (r : SpMap) : Nat := swSub (r seven) eight
+def ocReg (r : SpMap) : SpMap := upd r seven (ocBase r)
+def ocMem (r u : SpMap) (link : Nat) : SpMap := srStore u (ocBase r) eight link
+
+# The machine pushes a byte address in RAM, but an ordinal on the chain.
+theorem ocEnter (code : SxCode) (site : Eq SxSite (code ib3d) ocCall)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r u world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one
+      (blAtSite chain ib3d r u world)))
+      (blAtSite (cons ib3e chain) zero (ocReg r) (ocMem r u (ip ib3e)) world) :=
+  let enter := blAtSite (cons ib3e chain) zero (ocReg r) (ocMem r u (ip ib3e)) world;
+  blPeek chain code ib3d r u world ip raw env ocCall enter site (refl SpConfig enter)

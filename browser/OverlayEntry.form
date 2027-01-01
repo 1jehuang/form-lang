@@ -1,0 +1,194 @@
+import OverlaySites
+import LoadedSteps
+import ByteRam
+
+# PUSH writes the new RSP itself. Home offsets are subtractions from that
+# same address. The separation bound includes the later find spill at -40.
+def ooBase (r : SpMap) : Nat := swSub (r seven) eight
+def ooSlot (fp off : Nat) : Nat := pick Nat (isZero off) fp (swSub fp off)
+def OoLayout (fp : Nat) : Prop := forall (i j : Nat), Le (add i eight) j -> Le j ib28 ->
+  BlApart (ooSlot fp i) (ooSlot fp j)
+
+# RAM at the start of sites 1, 4, 5, 6 and 7, in machine store order.
+def ooPushed (r m : SpMap) : SpMap := srStore m (ooBase r) eight (r eight)
+def ooFrameHome (r m : SpMap) : SpMap := srStore (ooPushed r m) (ooSlot (ooBase r) ib08) eight (r four)
+def ooAnchorHome (r m : SpMap) : SpMap := srStore (ooFrameHome r m) (ooSlot (ooBase r) ib10) eight (r three)
+def ooExtentHome (r m : SpMap) : SpMap := srStore (ooAnchorHome r m) (ooSlot (ooBase r) ib18) eight (r two)
+def ooMem (r m : SpMap) : SpMap := srStore (ooExtentHome r m) (ooSlot (ooBase r) ib20) eight (r one)
+
+# Each reload follows its own little-endian store through every later
+# store. No assumption on RAM bytes or register widths other than the word
+# being read is needed, in particular none on the unused frame argument.
+theorem ooSaved (r m : SpMap) (word : Lt (r eight) swBase) (layout : OoLayout (ooBase r)) :
+    Eq Nat (srLoad (ooMem r m) (ooBase r) eight) (r eight) :=
+  let fp := ooBase r;
+  let slot := ooSlot fp;
+  let saved := brRead m fp (r eight) word;
+  let home := blMiss (ooPushed r m) fp (slot ib08) (r four) (r eight) (layout zero ib08 decide decide) saved;
+  let anchor := blMiss (ooFrameHome r m) fp (slot ib10) (r three) (r eight) (layout zero ib10 decide decide) home;
+  let extent := blMiss (ooAnchorHome r m) fp (slot ib18) (r two) (r eight) (layout zero ib18 decide decide) anchor;
+  blMiss (ooExtentHome r m) fp (slot ib20) (r one) (r eight) (layout zero ib20 decide decide) extent
+
+theorem ooAnchor (r m : SpMap) (word : Lt (r three) swBase) (layout : OoLayout (ooBase r)) :
+    Eq Nat (srLoad (ooMem r m) (ooSlot (ooBase r) ib10) eight) (r three) :=
+  let slot := ooSlot (ooBase r);
+  let home := brRead (ooFrameHome r m) (slot ib10) (r three) word;
+  let extent := blMiss (ooAnchorHome r m) (slot ib10) (slot ib18) (r two) (r three) (layout ib10 ib18 decide decide) home;
+  blMiss (ooExtentHome r m) (slot ib10) (slot ib20) (r one) (r three) (layout ib10 ib20 decide decide) extent
+
+theorem ooExtent (r m : SpMap) (word : Lt (r two) swBase) (layout : OoLayout (ooBase r)) :
+    Eq Nat (srLoad (ooMem r m) (ooSlot (ooBase r) ib18) eight) (r two) :=
+  let slot := ooSlot (ooBase r);
+  blMiss (ooExtentHome r m) (slot ib18) (slot ib20) (r one) (r two) (layout ib18 ib20 decide decide)
+    (brRead (ooAnchorHome r m) (slot ib18) (r two) word)
+
+theorem ooMatch (r m : SpMap) (word : Lt (r one) swBase) :
+    Eq Nat (srLoad (ooMem r m) (ooSlot (ooBase r) ib20) eight) (r one) :=
+  brRead (ooExtentHome r m) (ooSlot (ooBase r) ib20) (r one) word
+
+theorem ooEffect (r m : SpMap) (p : Nat)
+    (outside : forall (off : Nat), Le off ib20 -> SrOutside p (ooSlot (ooBase r) off) eight) :
+    Eq Nat (ooMem r m p) (m p) :=
+  let slot := ooSlot (ooBase r);
+  let saved := srStore_outside m p eight (ooBase r) (r eight) (outside zero decide);
+  let home := trans Nat (ooFrameHome r m p) (ooPushed r m p) (m p)
+    (srStore_outside (ooPushed r m) p eight (slot ib08) (r four) (outside ib08 decide)) saved;
+  let anchor := trans Nat (ooAnchorHome r m p) (ooFrameHome r m p) (m p)
+    (srStore_outside (ooFrameHome r m) p eight (slot ib10) (r three) (outside ib10 decide)) home;
+  let extent := trans Nat (ooExtentHome r m p) (ooAnchorHome r m p) (m p)
+    (srStore_outside (ooAnchorHome r m) p eight (slot ib18) (r two) (outside ib18 decide)) anchor;
+  trans Nat (ooMem r m p) (ooExtentHome r m p) (m p)
+    (srStore_outside (ooExtentHome r m) p eight (slot ib20) (r one) (outside ib20 decide)) extent
+
+def ooStack (r : SpMap) : SpMap :=
+  let fp := ooBase r;
+  upd (upd (upd r seven fp) eight fp) seven (swSub fp ib30)
+def ooFlags (r : SpMap) (v : Nat) : SpMap := sxFlags (upd (upd r zero v) one zero)
+def ooLeft (r : SpMap) : SpMap := ooFlags (ooStack r) (r three)
+def ooRight (r : SpMap) : SpMap := ooFlags (ooLeft r) (r two)
+
+theorem ooLeftRbp (r : SpMap) : Eq Nat (ooLeft r eight) (ooBase r) := refl Nat (ooBase r)
+theorem ooRightRbp (r : SpMap) : Eq Nat (ooRight r eight) (ooBase r) := refl Nat (ooBase r)
+theorem ooLeftRsp (r : SpMap) : Eq Nat (ooLeft r seven) (swSub (ooBase r) ib30) := refl Nat (swSub (ooBase r) ib30)
+theorem ooRightRsp (r : SpMap) : Eq Nat (ooRight r seven) (swSub (ooBase r) ib30) := refl Nat (swSub (ooBase r) ib30)
+
+# The register and RAM endpoints above are outputs, not premises. Follow
+# the exact seven fetched sites through all five writes before the tests.
+theorem ooHomes (code : SxCode) (sites : OvCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (post : SpConfig -> Prop) (rest : Nat)
+    (next : BlAfter (sxMachine code ip blPermit raw blQuiet env) post rest
+      (blAtSite chain ib07 (ooStack r) (ooMem r m) world)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) post (add rest ib07) (blAtSite chain ib00 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let push := upd r seven (ooBase r);
+  let base := upd push eight (ooBase r);
+  let stack := ooStack r;
+  let u := ooPushed r m;
+  let c1 := blAtSite chain ib01 push u world;
+  let c2 := blAtSite chain ib02 base u world;
+  let c3 := blAtSite chain ib03 stack u world;
+  let c4 := blAtSite chain ib04 stack (ooFrameHome r m) world;
+  let c5 := blAtSite chain ib05 stack (ooAnchorHome r m) world;
+  let c6 := blAtSite chain ib06 stack (ooExtentHome r m) world;
+  let c7 := blAtSite chain ib07 stack (ooMem r m) world;
+  let s6 := blStep step post rest c6 c7
+    (blPeek chain code ib06 stack (ooExtentHome r m) world ip raw env ovT6 c7 (OvCode_s6 code sites) (refl SpConfig c7)) next;
+  let s5 := blStep step post (add rest ib01) c5 c6
+    (blPeek chain code ib05 stack (ooAnchorHome r m) world ip raw env ovT5 c6 (OvCode_s5 code sites) (refl SpConfig c6)) s6;
+  let s4 := blStep step post (add rest ib02) c4 c5
+    (blPeek chain code ib04 stack (ooFrameHome r m) world ip raw env ovT4 c5 (OvCode_s4 code sites) (refl SpConfig c5)) s5;
+  let s3 := blStep step post (add rest ib03) c3 c4
+    (blPeek chain code ib03 stack u world ip raw env ovT3 c4 (OvCode_s3 code sites) (refl SpConfig c4)) s4;
+  let s2 := blStep step post (add rest ib04) c2 c3
+    (blPeek chain code ib02 base u world ip raw env ovT2 c3 (OvCode_s2 code sites) (refl SpConfig c3)) s3;
+  let s1 := blStep step post (add rest ib05) c1 c2
+    (blPeek chain code ib01 push u world ip raw env ovT1 c2 (OvCode_s1 code sites) (refl SpConfig c2)) s2;
+  blStep step post (add rest ib06) (blAtSite chain ib00 r m world) c1
+    (blPeek chain code ib00 r m world ip raw env ovT0 c1 (OvCode_s0 code sites) (refl SpConfig c1)) s1
+
+# JE consumes the ZF written by CMP, not an assumed flag. Its taken
+# target is find. On a miss the next instruction is the fallthrough.
+theorem ooBranch (chain : NList) (r m world ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (pc v : Nat) (bytes : NList) :
+    Eq SpConfig (blHead chain pc (ooFlags r v) m world ip raw env (sxOrd so_I ib13 ib30 bytes))
+      (blAtSite chain (pick Nat (beq v zero) ib13 (succ pc)) (ooFlags r v) m world) :=
+  let run := fun (x : Nat) => blHead chain pc (ooFlags r x) m world ip raw env (sxOrd so_I ib13 ib30 bytes);
+  let end := fun (x : Nat) => blAtSite chain (pick Nat (beq x zero) ib13 (succ pc)) (ooFlags r x) m world;
+  nat_cases v (fun (x : Nat) => Eq SpConfig (run x) (end x))
+    (refl SpConfig (end zero)) (fun (n : Nat) => refl SpConfig (end (succ n)))
+
+# Both selection tests execute this sequence. The two MOV displacements
+# and JE byte strings differ, but the clear and compare sites coincide.
+theorem ooGuard (code : SxCode) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (pc off v dest : Nat) (loadBytes jumpBytes : NList)
+    (s0 : Eq SxSite (code pc) (sxOrd so_k off ib30 loadBytes))
+    (s1 : Eq SxSite (code (succ pc)) ovT8) (s2 : Eq SxSite (code (add pc two)) ovT9)
+    (s3 : Eq SxSite (code (add pc three)) (sxOrd so_I ib13 ib30 jumpBytes))
+    (home : Eq Nat (srLoad m (swSub (r eight) off) eight) v)
+    (jump : Eq Nat (pick Nat (beq v zero) ib13 (add pc four)) dest)
+    (post : SpConfig -> Prop) (rest : Nat)
+    (next : BlAfter (sxMachine code ip blPermit raw blQuiet env) post rest
+      (blAtSite chain dest (ooFlags r v) m world)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) post (add rest four) (blAtSite chain pc r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let reload := upd r zero v;
+  let clear := upd reload one zero;
+  let flags := ooFlags r v;
+  let c1 := blAtSite chain (succ pc) reload m world;
+  let c2 := blAtSite chain (add pc two) clear m world;
+  let c3 := blAtSite chain (add pc three) flags m world;
+  let end := blAtSite chain dest flags m world;
+  let load := blPeek chain code pc r m world ip raw env (sxOrd so_k off ib30 loadBytes) c1 s0
+    (congr Nat SpConfig (fun (x : Nat) => blAtSite chain (succ pc) (upd r zero x) m world)
+      (srLoad m (swSub (r eight) off) eight) v home);
+  let mov := blPeek chain code (succ pc) reload m world ip raw env ovT8 c2 s1 (refl SpConfig c2);
+  let cmp := blPeek chain code (add pc two) clear m world ip raw env ovT9 c3 s2 (refl SpConfig c3);
+  let branch := sxOrd so_I ib13 ib30 jumpBytes;
+  let je := blPeek chain code (add pc three) flags m world ip raw env branch end s3
+    (jump (fun (j : Nat) => Eq SpConfig (blHead chain (add pc three) flags m world ip raw env branch)
+      (blAtSite chain j flags m world)) (ooBranch chain r m world ip raw env (add pc three) v jumpBytes));
+  blStep step post (add rest three) (blAtSite chain pc r m world) c1 load
+    (blStep step post (add rest two) c1 c2 mov
+      (blStep step post (succ rest) c2 c3 cmp (blStep step post rest c3 end je next)))
+
+# Common prefix up to and including the first JE. The load recovers RSI
+# from its home, then MOV clears RCX before the register comparison.
+theorem ooPrefix (code : SxCode) (sites : OvCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (layout : OoLayout (ooBase r)) (anchor : Lt (r three) swBase)
+    (dest : Nat) (jump : Eq Nat (pick Nat (beq (r three) zero) ib13 ib0b) dest)
+    (post : SpConfig -> Prop) (rest : Nat)
+    (next : BlAfter (sxMachine code ip blPermit raw blQuiet env) post rest
+      (blAtSite chain dest (ooLeft r) (ooMem r m) world)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) post (add rest ib0b) (blAtSite chain ib00 r m world) :=
+  ooHomes code sites ip raw env chain r m world post (add rest four)
+    (ooGuard code ip raw env chain (ooStack r) (ooMem r m) world ib07 ib10 (r three) dest
+      (siBytes ovT7) (siBytes ovT10) (OvCode_s7 code sites) (OvCode_s8 code sites)
+      (OvCode_s9 code sites) (OvCode_s10 code sites) (ooAnchor r m anchor layout) jump post rest next)
+
+# Anchor zero: site 10 jumps directly to find without reading the extent.
+theorem ooRunLeft (code : SxCode) (sites : OvCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (layout : OoLayout (ooBase r))
+    (anchor : Lt (r three) swBase) (empty : Eq Nat (r three) zero) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) ib0b (blAtSite chain ib00 r m world)))
+      (blAtSite chain ib13 (ooLeft r) (ooMem r m) world) :=
+  let end := blAtSite chain ib13 (ooLeft r) (ooMem r m) world;
+  let jump := congr Nat Nat (fun (x : Nat) => pick Nat (beq x zero) ib13 ib0b) (r three) zero empty;
+  ooPrefix code sites ip raw env chain r m world layout anchor ib13 jump
+    (fun (c : SpConfig) => Eq SpConfig c end) zero (refl SpConfig end)
+
+# Nonzero anchor: site 10 falls through, then site 14 takes the same
+# target on a zero extent loaded from the RDX home. No CALL is run.
+theorem ooRunRight (code : SxCode) (sites : OvCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (layout : OoLayout (ooBase r))
+    (anchor : Lt (r three) swBase) (extent : Lt (r two) swBase)
+    (nonempty : Eq Bit (beq (r three) zero) no) (empty : Eq Nat (r two) zero) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) ib0f (blAtSite chain ib00 r m world)))
+      (blAtSite chain ib13 (ooRight r) (ooMem r m) world) :=
+  let end := blAtSite chain ib13 (ooRight r) (ooMem r m) world;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let miss := congr Bit Nat (fun (b : Bit) => pick Nat b ib13 ib0b) (beq (r three) zero) no nonempty;
+  let jump := congr Nat Nat (fun (x : Nat) => pick Nat (beq x zero) ib13 ib0f) (r two) zero empty;
+  ooPrefix code sites ip raw env chain r m world layout anchor ib0b miss post four
+    (ooGuard code ip raw env chain (ooLeft r) (ooMem r m) world ib0b ib18 (r two) ib13
+      (siBytes ovT11) (siBytes ovT14) (OvCode_s11 code sites) (OvCode_s12 code sites)
+      (OvCode_s13 code sites) (OvCode_s14 code sites) (ooExtent r m extent layout) jump post zero (refl SpConfig end))

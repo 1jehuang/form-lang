@@ -308,12 +308,35 @@ extent and match from the homes and fields in **site-7 RAM**, before any
 spills. `RxReady` requires byte-valued RAM and separation from interfering
 stack writes. The proofs give byte frames for each segment.
 
-These are not a continuous execution from entry. The loaded execution of
-`brPaint` between sites 6 and 7 and `rfOverlay` between 25 and 26 is still
-open. In particular, the post-paint RAX and RAM are inputs here, not
+These are not a continuous execution from entry. Loaded execution of
+`brPaint` between sites 6 and 7 is still open. The separate overlay job
+below covers only the idle case. Post-paint RAX and RAM are inputs here, not
 inferred from the source proof. Tests change an argument home, the jump,
 a field offset, a spill and the failure immediate in both assembly and RX.
 They also invert the guard or change the failed continuation in the proof.
+
+### The loaded idle overlay call
+
+The normal build also quotes the adjacent `rfOverlay`, `rfRaster` and `rfPublish`
+bodies together. This 106-site decode retains the negative relative CALL:
+ordinal 61 (raster site 25) targets ordinal 0 and pushes the byte address
+`b + 246`, not the continuation ordinal 62. `overlayIdle` checks one `spRun`
+from that CALL through the callee RET on the same image. Either the anchor
+is zero (22 instructions), or the anchor is nonzero and the extent is zero
+(26 instructions). Both paths load a zero match start from the live RAM.
+The proof requires the initial word bounds, stack room and separation of
+that match word from the writes before the read. It derives the physical
+link, restored RBP and RSP, RAX zero, preserved extension keys and world,
+and the exact seven private word writes. `ofReject` checks the alternate
+fault on a bad return address.
+
+The same job checks all 21 original procedures and 29 cuts in the approved
+source closure. `osIdle` runs the reflected entry and find cut on the same
+arguments and initial RAM, returns zero and leaves the source map unchanged.
+Stores, either painting call and unexpected effects cannot satisfy this
+handler. The tests change the second guard in source and flow together,
+change matching assembly and RX, and substitute a wrong IP or entry RAM.
+Neither active selections nor active matches are covered by this claim.
 
 ### From the argument homes through the caller's RET
 
@@ -353,11 +376,10 @@ integrity after checking is established here.
 
 ### The loaded rectangle, from the return of brPixel
 
-The same build must pass a second semantic job, not a second build of the
-browser. It copies the complete `brPixel` and `brFill` procedures from
+The same build must pass a separate semantic job. It copies the complete `brPixel` and `brFill` procedures from
 `Raster.form`, their approved flows and all five `brFill` cuts. The 113-site,
 438-byte `brFill` quotation comes from the original assembly and mapped RX
-interval. The two jobs share the staged libraries and source seals. Keeping
+interval. All jobs share the staged libraries and source seals. Keeping
 whole histories in separate roots fits the existing limit on the serialized
 proof frame without raising that limit or introducing a cut inside a run.
 The joint production architecture still checks the original compositions.

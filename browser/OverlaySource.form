@@ -1,0 +1,54 @@
+import RenderModel
+import SurfaceModel
+import PixelMemory
+import PublishSpec
+import PixelRam
+
+# Only the inactive overlay path. A read64 observes the current byte map.
+# Neither painting call, a store, nor any other effect can finish this run.
+def OsFind : Type1 := Av -> Av -> PxMem -> Prop
+def OsCall : Type1 := Av -> Av -> Av -> (Av -> PxMem -> Prop) -> PxMem -> Prop
+
+def osPart (value : Nat) (out : SpMap) (find : OsFind) (A : Type1)
+    (body : FHooks Av PxMem (OsCall -> OsCall -> OsFind -> A)) : A :=
+  let ret := fun (x : Av) (s : PxMem) => And (Eq Nat (avN x) value) (Eq SpMap (s Nat) out);
+  let test := fun (cond : Nat -> Nat -> Prop) (x y : Av) (t f : PxMem -> Prop) (s : PxMem) =>
+    FChoice (cond (avN x) (avN y)) (t s) (f s);
+  let read := fun (p i : Av) (k : Av -> PxMem -> Prop) (s : PxMem) => k (pxSnapshot (s Nat) p i) s;
+  let reject := fun (p i : Av) (k : Av -> PxMem -> Prop) (s : PxMem) => FFalse;
+  let forbid := fun (p i x : Av) (k : PxMem -> Prop) (s : PxMem) => FFalse;
+  let blocked := fun (d a b : Av) (k : Av -> PxMem -> Prop) (s : PxMem) => FFalse;
+  body avLit ret (test (Eq Nat)) (test Lt)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) reject reject reject reject reject read
+    forbid forbid forbid forbid blocked blocked find
+
+# The entry may jump to the real find cut once. There are no backedges.
+def osFind (value : Nat) (out : SpMap) : OsFind :=
+  osPart value out (fun (d match : Av) (s : PxMem) => FFalse) OsFind
+    (ArchBody_rfOverlay_find Av (PxMem -> Prop))
+
+def OsExec (d a b match : Nat) (m : SpMap) (value : Nat) (out : SpMap) : Prop :=
+  let start := osPart value out (osFind value out) (Av -> Av -> OsFind)
+    (ArchBody_rfOverlay Av (PxMem -> Prop));
+  start (av d) (av a) (av b) (av match) (pxMem m)
+
+def OsClear (a b : Nat) : Prop :=
+  forall (Q : Prop), (Eq Nat a zero -> Q) -> (Eq Nat b zero -> Q) -> Q
+
+theorem osIdle (d a b match : Nat) (m : SpMap) (clear : OsClear a b)
+    (miss : Eq Nat (srLoad m (swAdd match zero) eight) zero) : OsExec d a b match m zero m :=
+  let next := osFind zero m (av d) (av match) (pxMem m);
+  let post := And (Eq Nat zero zero) (Eq SpMap m m);
+  let ok := fYes (Eq Nat (srLoad m (swAdd match zero) eight) zero) post FFalse miss
+    (@and_intro (Eq Nat zero zero) (Eq SpMap m m) (eq_refl zero) (eq_refl m));
+  let last := Eq Nat b zero;
+  let right := FChoice last next FFalse;
+  let P := fun (i : Nat) => OsClear i b -> FChoice (Eq Nat i zero) next right;
+  nat_cases a P
+    (fun (h : OsClear zero b) => fYes (Eq Nat zero zero) next right (eq_refl zero) ok)
+    (fun (i : Nat) (h : OsClear (succ i) b) =>
+      let first := Eq Nat (succ i) zero;
+      let nz := fun (bad : first) (Q : Prop) => succ_ne_zero i Q bad;
+      fNo first next right nz (h right (fun (bad : first) => nz bad right)
+        (fun (hb : last) => fYes last next FFalse hb ok))) clear

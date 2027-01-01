@@ -1,0 +1,126 @@
+import OverlayCall
+import OverlayEntry
+import OverlayFind
+import OverlayPlacement
+
+# The outer stack contains the link pushed by CALL, above the saved
+# frame and the four argument homes. The final start spill is at -40.
+def odBase (r : SpMap) : Nat := ooBase (ocReg r)
+def odSlot (r : SpMap) : Nat -> Nat := ooSlot (odBase r)
+def odMem (r m : SpMap) (link : Nat) : SpMap := ooMem (ocReg r) (ocMem r m link)
+def odOut (r m : SpMap) (link : Nat) : SpMap := srStore (odMem r m link) (odSlot r ib28) eight zero
+def odStart (r : SpMap) : Nat := swAdd (r one) zero
+
+def OdApart (r : SpMap) (a last : Nat) : Prop := forall (off : Nat), Le off last -> BlApart a (odSlot r off)
+def OdOutside (r : SpMap) (q : Nat) : Prop := forall (Q : Prop),
+  (SrOutside q (ocBase r) eight -> (forall (off : Nat), Le off ib28 -> SrOutside q (odSlot r off) eight) -> Q) -> Q
+
+structure OdFrame (r : SpMap) : Prop where
+  layout : OoLayout (odBase r);
+  link : OdApart r (ocBase r) ib28;
+  leave : Eq Nat (swAdd (odBase r) eight) (ocBase r);
+  pop : Eq Nat (swAdd (ocBase r) eight) (r seven)
+
+# start is a real match field at CALL entry, not a snapshot of earlier
+# document processing. Only stores preceding the load must miss it.
+structure OdInputs (r m : SpMap) : Prop where
+  frame : Lt (r eight) swBase;
+  anchor : Lt (r three) swBase;
+  extent : Lt (r two) swBase;
+  ptr : Lt (r one) swBase;
+  call : BlApart (odStart r) (ocBase r);
+  homes : OdApart r (odStart r) ib20;
+  empty : Eq Nat (srLoad m (odStart r) eight) zero
+
+theorem odRead (r m : SpMap) (link a : Nat) (apart : OdApart r a ib20) :
+    Eq Nat (srLoad (odMem r m link) a eight) (srLoad (ocMem r m link) a eight) :=
+  bdLocal (odMem r m link) (ocMem r m link) a eight (fun (i : Nat) (hi : Lt i eight) =>
+    ooEffect (ocReg r) (ocMem r m link) (add a i) (fun (off : Nat) (small : Le off ib20) => apart off small i hi))
+
+theorem odEmpty (r m : SpMap) (link : Nat) (ready : OdInputs r m) :
+    Eq Nat (srLoad (odMem r m link) (odStart r) eight) zero :=
+  let a := odStart r;
+  trans Nat (srLoad (odMem r m link) a eight) (srLoad (ocMem r m link) a eight) zero
+    (odRead r m link a (OdInputs_homes r m ready))
+    (blMiss m a (ocBase r) link zero (OdInputs_call r m ready) (OdInputs_empty r m ready))
+
+theorem odLink (r m : SpMap) (link : Nat) (frame : OdFrame r) (fit : Lt link swBase) :
+    Eq Nat (srLoad (odMem r m link) (ocBase r) eight) link :=
+  let a := ocBase r;
+  trans Nat (srLoad (odMem r m link) a eight) (srLoad (ocMem r m link) a eight) link
+    (odRead r m link a (fun (i : Nat) (hi : Le i ib20) =>
+      OdFrame_link r frame i (le_trans i ib20 ib28 hi decide))) (brRead m a link fit)
+
+theorem odOutside (r m : SpMap) (link q : Nat) (outside : OdOutside r q) :
+    Eq Nat (odOut r m link q) (m q) :=
+  let push := ocMem r m link;
+  let middle := odMem r m link;
+  outside (Eq Nat (odOut r m link q) (m q))
+    (fun (call : SrOutside q (ocBase r) eight) (homes : forall (off : Nat), Le off ib28 -> SrOutside q (odSlot r off) eight) =>
+      trans Nat (odOut r m link q) (middle q) (m q)
+        (srStore_outside middle q eight (odSlot r ib28) zero (homes ib28 decide))
+        (trans Nat (middle q) (push q) (m q)
+          (ooEffect (ocReg r) push q (fun (i : Nat) (hi : Le i ib20) => homes i (le_trans i ib20 ib28 hi decide)))
+          (srStore_outside m q eight (ocBase r) link call)))
+
+# Base-index the input telescope of ofFind so both guard paths may
+# supply their actual register map without an equality of register maps.
+def OdFind (fp ptr link : Nat) (u : SpMap) (Q : Prop) : Prop :=
+  Eq Nat (srLoad u (swSub fp ib20) eight) ptr -> Eq Nat (srLoad u (swAdd ptr zero) eight) zero ->
+  BlApart fp (swSub fp ib28) -> BlApart (swAdd fp eight) (swSub fp ib28) ->
+  Eq Nat (srLoad u (swAdd fp eight) eight) link -> Q
+
+theorem odReady (r m : SpMap) (link : Nat) (frame : OdFrame r) (input : OdInputs r m)
+    (fit : Lt link swBase) (Q : Prop) (use : OdFind (odBase r) (r one) link (odMem r m link) Q) : Q :=
+  let base := odBase r;
+  let a := ocBase r;
+  let pop := OdFrame_leave r frame;
+  let safe := symm Nat (swAdd base eight) a pop (fun (p : Nat) => BlApart p (odSlot r ib28))
+    (OdFrame_link r frame ib28 decide);
+  let address := symm Nat (swAdd base eight) a pop
+    (fun (p : Nat) => Eq Nat (srLoad (odMem r m link) p eight) link) (odLink r m link frame fit);
+  use (ooMatch (ocReg r) (ocMem r m link) (OdInputs_ptr r m input)) (odEmpty r m link input)
+    (OdFrame_layout r frame zero ib28 decide decide) safe address
+
+# A checked return has the exact seven private writes in program order.
+# In particular the return address in RAM is not prescribed by the caller.
+def OdExtra (v r : SpMap) : Prop := forall (i : Nat), Eq Nat (v (add i ib0b)) (r (add i ib0b))
+def OdPost (tail : NList) (r m world : SpMap) (link : Nat) (end : SpConfig) : Prop :=
+  forall (Q : Prop), (forall (v : SpMap), Eq SpConfig end (blAtSite tail ib3e v (odOut r m link) world) ->
+    Eq Nat (v zero) zero -> Eq Nat (v seven) (r seven) -> Eq Nat (v eight) (r eight) -> OdExtra v r -> Q) -> Q
+
+theorem odResult (tail : NList) (r m world v : SpMap) (link : Nat) (frame : OdFrame r) (input : OdInputs r m)
+    (base : Eq Nat (v eight) (odBase r)) (extra : OdExtra v r) :
+    OdPost tail r m world link (blAtSite tail ib3e (ofRegs v (odMem r m link)) (ofMem v (odMem r m link)) world) :=
+  let u := odMem r m link;
+  let regs := ofRegs v u;
+  let fp := odBase r;
+  let stack := fun (a : Nat) => swAdd (swAdd a eight) eight;
+  let after := trans Nat (stack fp) (swAdd (ocBase r) eight) (r seven)
+    (congr Nat Nat (fun (p : Nat) => swAdd p eight) (swAdd fp eight) (ocBase r) (OdFrame_leave r frame))
+    (OdFrame_pop r frame);
+  let rsp := trans Nat (stack (v eight)) (stack fp) (r seven) (congr Nat Nat stack (v eight) fp base) after;
+  let rbp := trans Nat (srLoad u (v eight) eight) (srLoad u fp eight) (r eight)
+    (congr Nat Nat (fun (p : Nat) => srLoad u p eight) (v eight) fp base)
+    (ooSaved (ocReg r) (ocMem r m link) (OdInputs_frame r m input) (OdFrame_layout r frame));
+  let done := fun (a : Nat) => blAtSite tail ib3e regs (srStore u (swSub a ib28) eight zero) world;
+  let end := done (v eight);
+  fun (Q : Prop) (give : forall (a : SpMap), Eq SpConfig end (blAtSite tail ib3e a (odOut r m link) world) ->
+      Eq Nat (a zero) zero -> Eq Nat (a seven) (r seven) -> Eq Nat (a eight) (r eight) -> OdExtra a r -> Q) =>
+    give regs (congr Nat SpConfig done (v eight) fp base) (ofRax v u) rsp rbp extra
+
+theorem odFind (code : SxCode) (sites : OvCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (tail : NList) (r m world v : SpMap) (frame : OdFrame r) (input : OdInputs r m)
+    (fit : Lt (ip ib3e) swBase) (base : Eq Nat (v eight) (odBase r)) (extra : OdExtra v r) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (OdPost tail r m world (ip ib3e)) ib0a
+      (blAtSite (cons ib3e tail) ib13 v (odMem r m (ip ib3e)) world) :=
+  let link := ip ib3e;
+  let u := odMem r m link;
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let start := blAtSite (cons ib3e tail) ib13 v u world;
+  let end := blAtSite tail ib3e (ofRegs v u) (ofMem v u) world;
+  let done := shFinal (spRun step ib0a start);
+  let goal := Eq SpConfig done end;
+  let proof := ofFind code sites ip raw env ib3e tail v u world (r one);
+  let run := odReady r m link frame input fit goal (base (fun (a : Nat) => OdFind a (r one) link u goal) proof);
+  symm SpConfig done end run (OdPost tail r m world link) (odResult tail r m world v link frame input base extra)

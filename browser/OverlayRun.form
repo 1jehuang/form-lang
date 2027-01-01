@@ -1,0 +1,108 @@
+import OverlayFrame
+import StackWords
+
+# The return link is eight bytes below the incoming RSP. PUSH saves RBP
+# eight bytes farther down. No output register or slot separation between
+# these stack words is needed as an independent hypothesis.
+theorem ojSlot (fp : Nat) (fit : Lt fp swBase) (i : Nat) : Eq Nat (swSub fp i) (ooSlot fp i) :=
+  nat_cases i (fun (off : Nat) => Eq Nat (swSub fp off) (ooSlot fp off)) (sgZero fp fit)
+    (fun (k : Nat) => refl Nat (swSub fp (succ k)))
+
+theorem ojFrame (r : SpMap) (room : Le ib40 (r seven)) (fit : Lt (r seven) swBase) : OdFrame r :=
+  let top := r seven;
+  let link := ocBase r;
+  let fp := odBase r;
+  let linkOk := sgBound top eight fit;
+  let fpOk := sgBound link eight linkOk;
+  let atLink := sgLower top eight ib38 room fit;
+  let linkRoom := le_trans eight ib38 link decide atLink;
+  let atFrame := sgLower link eight ib30 atLink linkOk;
+  let enough := fun (j : Nat) (hi : Le j ib28) => le_trans j ib30 fp (le_trans j ib28 ib30 hi decide) atFrame;
+  let slot := ojSlot fp fpOk;
+  let layout := fun (i j : Nat) (gap : Le (add i eight) j) (hi : Le j ib28) =>
+    slot j (BlApart (ooSlot fp i)) (slot i (fun (p : Nat) => BlApart p (swSub fp j))
+      (sgApart fp i j (enough j hi) fpOk gap));
+  let at := sgRestore link eight linkRoom linkOk;
+  let limit := symm Nat (add fp eight) link at (fun (a : Nat) => Lt a swBase) linkOk;
+  let clear := fun (i : Nat) (hi : Le i ib28) => at (fun (a : Nat) => BlApart a (ooSlot fp i))
+    (slot i (BlApart (add fp eight)) (sgAbove fp i (enough i hi) limit));
+  OdFrame_mk r layout clear (sgPop link linkRoom linkOk) (sgPop top (le_trans eight ib40 top decide room) fit)
+
+# Compose the caller push, either guard history, and the start check
+# through RET. All three use exactly the same fetch and IP functions.
+theorem ojJoin (code : SxCode) (call : Eq SxSite (code ib3d) ocCall) (sites : OvCode code)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (tail : NList) (r m world v : SpMap)
+    (frame : OdFrame r) (input : OdInputs r m) (fit : Lt (ip ib3e) swBase) (n : Nat)
+    (base : Eq Nat (v eight) (odBase r)) (extra : OdExtra v r)
+    (path : Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) n
+      (blAtSite (cons ib3e tail) zero (ocReg r) (ocMem r m (ip ib3e)) world)))
+      (blAtSite (cons ib3e tail) ib13 v (odMem r m (ip ib3e)) world)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (OdPost tail r m world (ip ib3e))
+      (succ (add ib0a n)) (blAtSite tail ib3d r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let link := ip ib3e;
+  let chain := cons ib3e tail;
+  let post := OdPost tail r m world link;
+  let start := blAtSite chain zero (ocReg r) (ocMem r m link) world;
+  let mid := blAtSite chain ib13 v (odMem r m link) world;
+  let done := odFind code sites ip raw env tail r m world v frame input fit base extra;
+  let body := rtJoin step n ib0a start (fun (d : SpConfig) => Eq SpConfig d mid) post path
+    (fun (d : SpConfig) (eq : Eq SpConfig d mid) => symm SpConfig d mid eq (BlAfter step post ib0a) done);
+  blStep step post (add ib0a n) (blAtSite tail ib3d r m world) start (ocEnter code call ip raw env tail r m world) body
+
+def ojSteps (r : SpMap) : Nat := pick Nat (beq (r three) zero) ib16 ib1a
+
+theorem ojRun (code : SxCode) (call : Eq SxSite (code ib3d) ocCall) (sites : OvCode code)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (tail : NList) (r m world : SpMap)
+    (frame : OdFrame r) (input : OdInputs r m) (fit : Lt (ip ib3e) swBase)
+    (clear : forall (Q : Prop), (Eq Nat (r three) zero -> Q) -> (Eq Nat (r two) zero -> Q) -> Q) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (OdPost tail r m world (ip ib3e))
+      (ojSteps r) (blAtSite tail ib3d r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let start := blAtSite tail ib3d r m world;
+  let post := OdPost tail r m world (ip ib3e);
+  let run := fun (b : Bit) => BlAfter step post (pick Nat b ib16 ib1a) start;
+  let chain := cons ib3e tail;
+  let a := ocReg r;
+  let u := ocMem r m (ip ib3e);
+  let layout := OdFrame_layout r frame;
+  let anchor := OdInputs_anchor r m input;
+  let test := beq (r three) zero;
+  let kept := fun (i : Nat) => refl Nat (r (add i ib0b));
+  let join := ojJoin code call sites ip raw env tail r m world;
+  bit_cases test (run test)
+    (fun (hit : Holds test) => symm Bit test yes hit run
+      (join (ooLeft a) frame input fit ib0b (ooLeftRbp a) kept
+        (ooRunLeft code sites ip raw env chain a u world layout anchor (beq_sound (r three) zero hit))))
+    (fun (miss : Same test no) => symm Bit test no miss run (clear (run no)
+      (fun (bad : Eq Nat (r three) zero) => yes_ne_no
+        (trans Bit yes test no (symm Bit test yes (beq_complete (r three) zero bad)) miss) (run no))
+      (fun (empty : Eq Nat (r two) zero) => join (ooRight a) frame input fit ib0f (ooRightRbp a) kept
+        (ooRunRight code sites ip raw env chain a u world layout anchor (OdInputs_extent r m input) miss empty))))
+
+# The outer ordinal and the pushed machine IP are different objects.
+# Both come from the same loaded triple and no link is prescribed in RAM.
+def ojExit (b : Nat) (raw : SpEval) (env : SpEnv) (tail : NList) (r m world : SpMap) : SpConfig :=
+  shFinal (spRun (blMachine b (bmRead ib6a m b) raw env) (ojSteps r) (blAtSite tail ib3d r m world))
+
+theorem ojCalled (b : Nat) (raw : SpEval) (env : SpEnv) (tail : NList) (r m world : SpMap)
+    (loaded : GbAt b opText m) (fits : Lt (add b ibf6) swBase) (room : Le ib40 (r seven)) (top : Lt (r seven) swBase)
+    (input : OdInputs r m)
+    (clear : forall (Q : Prop), (Eq Nat (r three) zero -> Q) -> (Eq Nat (r two) zero -> Q) -> Q) :
+    OdPost tail r m world (add b ibf6) (ojExit b raw env tail r m world) :=
+  let l := opLoaded m b;
+  let ip := siIp b l;
+  let hit := ocLoadedReturnIp m b loaded;
+  let small := symm Nat (ip ib3e) (add b ibf6) hit (fun (a : Nat) => Lt a swBase) fits;
+  let run := ojRun (siCode l) (ocLoadedCall m b loaded fits) (ovLoadedCode m b loaded fits)
+    ip (siRaw raw) env tail r m world (ojFrame r room top) input small clear;
+  hit (fun (a : Nat) => OdPost tail r m world a (ojExit b raw env tail r m world)) run
+
+theorem ojRam (tail : NList) (r m world : SpMap) (link : Nat) (end : SpConfig) (run : OdPost tail r m world link end) :
+    Eq SpMap (gdRam end) (odOut r m link) :=
+  let out := odOut r m link;
+  let P := fun (d : SpConfig) => Eq SpMap (gdRam d) out;
+  run (P end) (fun (v : SpMap) (eq : Eq SpConfig end (blAtSite tail ib3e v out world))
+      (ok : Eq Nat (v zero) zero) (rsp : Eq Nat (v seven) (r seven)) (rbp : Eq Nat (v eight) (r eight))
+      (extra : OdExtra v r) =>
+    symm SpConfig end (blAtSite tail ib3e v out world) eq P (refl SpMap out))

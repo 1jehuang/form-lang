@@ -1,0 +1,83 @@
+import LoadedSteps
+
+# swSub starts at the clipped word and iterates a wrapping predecessor.
+# Track a natural remainder so that each real decrement sees a successor.
+theorem sgZero (fp : Nat) (fit : Lt fp swBase) : Eq Nat (swSub fp zero) fp :=
+  arWord fp fit
+
+theorem sgExact (top : Nat) (fit : Lt top swBase) (amount : Nat) :
+    forall (rest : Nat), Eq Nat (add rest amount) top -> Eq Nat (swSub top amount) rest :=
+  let Q := fun (k : Nat) => forall (rest : Nat), Eq Nat (add rest k) top -> Eq Nat (swSub top k) rest;
+  natInd Q
+    (fun (rest : Nat) (e : Eq Nat rest top) =>
+      trans Nat (swSub top zero) top rest (sgZero top fit) (symm Nat rest top e))
+    (fun (k : Nat) (ih : Q k) (rest : Nat) (e : Eq Nat (add rest (succ k)) top) =>
+      sw_sub_dec top k rest (ih (succ rest)
+        (trans Nat (add (succ rest) k) (succ (add rest k)) top (succ_add k rest) e))) amount
+
+theorem sgRestore (top amount : Nat) (room : Le amount top) (fit : Lt top swBase) :
+    Eq Nat (add (swSub top amount) amount) top :=
+  let e := sub_add_le amount top room;
+  symm Nat (swSub top amount) (natSub top amount) (sgExact top fit amount (natSub top amount) e)
+    (fun (rest : Nat) => Eq Nat (add rest amount) top) e
+
+theorem sgPop (top : Nat) (room : Le eight top) (fit : Lt top swBase) :
+    Eq Nat (swAdd (swSub top eight) eight) top :=
+  trans Nat (swAdd (swSub top eight) eight) (swWord top) top
+    (congr Nat Nat swWord (add (swSub top eight) eight) top (sgRestore top eight room fit))
+    (arWord top fit)
+
+theorem sgLower (top amount needed : Nat) (room : Le (add needed amount) top) (fit : Lt top swBase) :
+    Le needed (swSub top amount) :=
+  let enough := le_trans amount (add needed amount) top (le_add_l needed amount) room;
+  add_le_cancel_r needed (swSub top amount) amount
+    (symm Nat (add (swSub top amount) amount) top (sgRestore top amount enough fit)
+      (Le (add needed amount)) room)
+
+# Even a wrapped subtraction ends inside the word. This bound alone does
+# not justify natural stack arithmetic: the reverse identities need room.
+theorem sgLast (base : Nat) : Lt zero base -> Lt (pred base) base :=
+  nat_cases base (fun (n : Nat) => Lt zero n -> Lt (pred n) n)
+    (fun (h : Lt zero zero) => h)
+    (fun (k : Nat) (h : Lt zero (succ k)) => le_refl (succ k))
+
+theorem sgPred (x : Nat) : Lt x swBase -> Lt (swPred x) swBase :=
+  nat_cases x (fun (n : Nat) => Lt n swBase -> Lt (swPred n) swBase)
+    (sgLast swBase)
+    (fun (k : Nat) (h : Lt (succ k) swBase) => lt_le (succ k) swBase h)
+
+theorem sgBound (top amount : Nat) (fit : Lt top swBase) : Lt (swSub top amount) swBase :=
+  natInd (fun (k : Nat) => Lt (swSub top k) swBase)
+    (symm Nat (swSub top zero) top (sgZero top fit) (fun (n : Nat) => Lt n swBase) fit)
+    (fun (k : Nat) (ih : Lt (swSub top k) swBase) => sgPred (swSub top k) ih) amount
+
+# BlApart compares individual byte addresses, not just slot bases.
+theorem sgMiss (p q : Nat) (lt : Lt q p) : Same (beq p q) no :=
+  bit_cases (beq p q) (Same (beq p q) no)
+    (fun (e : Holds (beq p q)) => not_lt_le q p lt
+      (le_of_eq p q (beq_sound p q e)) (Same (beq p q) no))
+    (fun (e : Same (beq p q) no) => e)
+
+theorem sgGap (high low : Nat) (gap : Le (add low eight) high) : BlApart high low :=
+  fun (i : Nat) (hi : Lt i eight) (j : Nat) (hj : Lt j eight) =>
+    sgMiss (add high i) (add low j)
+      (le_trans (succ (add low j)) (add low eight) (add high i)
+        (add_le_add_l (succ j) eight low hj)
+        (le_trans (add low eight) high (add high i) gap (le_add_r high i)))
+
+theorem sgApart (fp i j : Nat) (room : Le j fp) (fit : Lt fp swBase)
+    (spacing : Le (add i eight) j) : BlApart (swSub fp i) (swSub fp j) :=
+  let low := swSub fp j;
+  let bound := add_le_add_l (add eight i) j low
+    (add_comm i eight (fun (n : Nat) => Le n j) spacing);
+  sgGap (swSub fp i) low (sgLower fp i (add low eight)
+    (rw_le (add low (add eight i)) (add low j) (add (add low eight) i) fp
+      (symm Nat (add (add low eight) i) (add low (add eight i)) (add_assoc low eight i))
+      (sgRestore fp j room fit) bound) fit)
+
+theorem sgAbove (fp j : Nat) (room : Le j fp) (fit : Lt (add fp eight) swBase) :
+    BlApart (add fp eight) (swSub fp j) :=
+  let fpFit := le_trans (succ fp) (succ (add fp eight)) swBase (le_add_r fp eight) fit;
+  let low := swSub fp j;
+  sgGap (add fp eight) low (add_le_add_r low fp
+    (sgRestore fp j room fpFit (Le low) (le_add_r low j)) eight)

@@ -4,8 +4,8 @@
 Here the same build's .s files supply assembly operations and operands. The RX
 segment supplies only the independent byte list. Form assembles the former,
 checks the latter and instantiates Machine.form's RAM-decoding execution law.
-Required lowering jobs check rfRaster paths including the rfPublish CALL,
-and the two brFill outcomes after brPixel returns.
+Required lowering jobs check rfRaster paths including the idle rfOverlay
+and rfPublish calls, and both brFill outcomes after brPixel returns.
 The ELF reader, assembly quotation and placement in this adapter are trusted.
 There is no general proof of source lowering, the loader or a physical CPU.
 """
@@ -325,7 +325,7 @@ def check(image, directory, pin):
     with tempfile.TemporaryDirectory(prefix='machine-', dir=directory.parent) as tmp:
         work = Path(tmp)
         stage(work, directory)
-        # Both semantic roots share private staged libraries and are isolated
+        # The semantic roots share private staged libraries and are isolated
         # from the concurrently checked machine batches.
         lower = work / 'lower'
         lower.mkdir()

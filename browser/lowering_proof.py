@@ -1,4 +1,4 @@
-"""Replay the loaded rfRaster paths, publication and brFill post-call paths.
+"""Replay loaded rfRaster paths, idle overlay, publication and brFill post-call paths.
 
 Whole-component architecture and machine checks remain required. Each
 semantic job reflects verbatim procedures with their approved flows. The
@@ -26,8 +26,28 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'FillLoaded', 'FillLine', 'FillNext', 'FillGrid', 'FillReflect', 'FillObserve',
           'FillHomes', 'FillSequence', 'FillRectangle', 'FillExit', 'FillResult', 'FillReturn',
           'FillGeometry', 'FillScaleSites', 'FillScale', 'FillContinue', 'FillSurface', 'FillResume', 'FillNull',
+          'OverlayImage', 'OverlayCall', 'OverlaySites', 'OverlayPlacement', 'OverlayEntry', 'OverlayFind',
+          'OverlayFrame', 'StackWords', 'OverlayRun', 'OverlaySource', 'OverlayResult',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = 'e7c359652c18b77ac9860d8486c7b99b6f220a8b9dc4110cc7d6726f77f3e6f0'
+PIN = 'e361652de6722112331f6a3b22229ff85cc22e1b6438a03555193e1fe64166d9'
+
+
+# This is the transitive rfOverlay inventory in approved declaration order.
+# Copy even inactive callees and all their cuts, not stubbed call handlers.
+OVERLAY = {
+    'Core': [('brUtf', ('more', 'read', 'bad'))],
+    'Html': [('htmlEncode', ('middle', 'tail', 'one'))],
+    'Raster': [('brGlyph', ('next',)), ('brPixel', ()), ('brBlend', ()),
+               ('brGlyphRow', ('loop', 'visible', 'skip')), ('brBlit', ('row',)),
+               ('brCellStep', ()), ('brAdjusted', ()), ('brText', ('loop',)), ('brMeasure', ())],
+    'Selection': [('slInk', ('no',)), ('slText', ('no',)), ('slEdge', ('scan',)),
+                  ('slTint', ('measure', 'limit', 'start', 'line', 'pixel', 'done')),
+                  ('slGap', ('line', 'none')),
+                  ('slRange', ('start', 'loop', 'checkRun', 'check', 'scalar')),
+                  ('brHighlight', ()), ('brMatch', ())],
+    'Overflow': [('ovCrop', ())],
+    'Display': [('rfOverlay', ('find',))],
+}
 
 
 def _libraries(source):
@@ -88,13 +108,15 @@ def _pair(work, procs):
 
 
 def _stage(work, source, pin):
-    """Bind both jobs to one approved source tree and one proof library."""
+    """Bind all jobs to one approved source tree and one proof library."""
     profile = (source / 'Profile.form').read_bytes()
     fields = pin.split()
-    require(fields[0].startswith('2:' + sha256(profile).hexdigest() + ':') and
-            {'Display', 'Raster'} <= set(fields[1:]), 'unapproved lowering profile')
-    for module, needed in [('Display', SHARED + RAM),
-                           ('Raster', ('Types', 'RenderModel', 'SurfaceModel', 'PixelMemory', 'FillModel'))]:
+    require(fields and fields[0].startswith('2:' + sha256(profile).hexdigest() + ':') and
+            OVERLAY.keys() <= set(fields[1:]), 'unapproved lowering profile')
+    common = ('Types', 'RenderModel')
+    models = {'Display': SHARED + RAM, 'Raster': (*common, 'SurfaceModel', 'PixelMemory', 'FillModel')}
+    for module in OVERLAY:
+        needed = models.get(module, common)
         seals = re.findall(rb'(?m)^module ' + module.encode() + rb' ([0-9a-f]{64})$', profile)
         require(seals == [proof_sources.closure(source, module, needed)],
                 f'changed {module} lowering source closure')
@@ -132,7 +154,7 @@ def _slice(source, profile, module, procedures):
 
 def _replay(work, job, entry, source_slice, claims):
     # Host 63 bounds the serialized proof, not just the source bytes. Keep
-    # each entire semantic run in one job. Both are required before publish.
+    # each entire semantic run in one job. All are required before publish.
     bodies, contracts, source_claims = source_slice
     root = work / f'{job}.form'
     profile = f'{job}Profile'
@@ -200,9 +222,35 @@ def _rectangle(work, source, profile, procs):
     _replay(work, 'Rectangle', 'FillNull', rows, claims)
 
 
+def _overlay_image(work, procs):
+    starts = [i for i, p in enumerate(procs) if p.name == 'rfOverlay']
+    require(len(starts) == 1, 'missing or repeated rfOverlay')
+    triple = procs[starts[0]:starts[0] + 3]
+    require([(p.name, len(p.code)) for p in triple] == [('rfOverlay', 36), ('rfRaster', 36), ('rfPublish', 34)],
+            'changed overlay placement')
+    calls = [i for i, s in enumerate(triple[1].code) if s.op == 'C' and s.target == 'fk_4_rfOverlay']
+    require(calls == [25], 'changed rfOverlay call ordinal')
+    return machine.quote(work, 'OverlayPair', triple, prefix='op_')
+
+
+def _overlay(work, source, profile, procs):
+    _, image = _overlay_image(work, procs)
+    parts = [_slice(source, profile, module, procedures) for module, procedures in OVERLAY.items()]
+    rows = (b''.join(body for body, _, _ in parts), b''.join(flow for _, flow, _ in parts),
+            [claim for _, _, claims in parts for claim in claims])
+    claims = (*image, 'op_bytes_rfOverlay_0', 'op_bytes_rfRaster_0', 'op_bytes_rfPublish_0', 'opReads', 'opLoad',
+              'ocRaw', 'ocReturnIp', 'ocSigned', 'ocTarget', 'ocLoadedCall', 'ocLoadedReturnIp', 'ocEnter',
+              'ovPointerEncoding', 'ovResultEncoding', 'ovFindTarget', 'ovDoneTarget', 'ovPack', 'ovLoadedCode', 'ooHomes', 'ooSaved', 'ooEffect',
+              'ooRunLeft', 'ooRunRight', 'ofRet', 'ofFind', 'ofReject', 'odEmpty', 'odLink', 'odOutside',
+              'odReady', 'odResult', 'odFind', 'sgPop', 'sgLower', 'sgBound', 'sgApart', 'sgAbove',
+              'ojFrame', 'ojJoin', 'ojRun', 'ojCalled', 'ojRam', 'osIdle', 'overlayIdle')
+    _replay(work, 'IdleOverlay', 'OverlayResult', rows, claims)
+
+
 def check(work, source, pin, procs):
     """Called after machine.stage, with the same private link's procedures."""
     work, source = Path(work), Path(source)
     profile = _stage(work, source, pin)
     _publication(work, source, profile, procs)
     _rectangle(work, source, profile, procs)
+    _overlay(work, source, profile, procs)
