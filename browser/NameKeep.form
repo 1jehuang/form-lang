@@ -1,0 +1,70 @@
+import NameFrame
+
+# The walk fixes fp, sp and the original byte map. Quantify over all
+# scratch registers and all current maps satisfying the three loop homes.
+def vqTail (step : SpStep) (chain : NList) (fp sp saved : Nat) (m world : SpMap)
+    (a b pc n : Nat) (P : SpConfig -> Prop) : Prop :=
+  forall (r u : SpMap), Eq Nat (r eight) fp -> Eq Nat (r seven) sp -> VnAt fp saved m u a b ->
+    BlAfter step P n (blAtSite chain pc r u world)
+
+theorem vqFit (fp : Nat) (layout : VnLayout fp) : Lt fp swBase :=
+  le_trans (succ fp) (succ (add fp eight)) swBase (le_add_r fp eight)
+    (@and_right (Le ib30 fp) (Lt (add fp eight) swBase) layout)
+
+theorem vqGap (fp : Nat) (layout : VnLayout fp) (i j : Nat) (lo : Le (add i eight) j) (hi : Le j ib28) :
+    BlApart (swSub fp i) (swSub fp j) :=
+  let room := @and_left (Le ib30 fp) (Lt (add fp eight) swBase) layout;
+  sgApart fp i j (le_trans j ib30 fp (le_trans j ib28 ib30 hi decide) room) (vqFit fp layout) lo
+
+theorem vqStore (fp saved : Nat) (m u : SpMap) (layout : VnLayout fp) (live : VnLive fp saved m u)
+    (i x : Nat) (lo : Le eight i) (hi : Le i ib28) : VnLive fp saved m (vnPut fp u i x) :=
+  let p := swSub fp i;
+  let keep := sgZero fp (vqFit fp layout) (fun (q : Nat) => BlApart q p) (vqGap fp layout zero i lo hi);
+  VnLive_mk fp saved m (vnPut fp u i x) (blByteStore u (VnLive_bytes fp saved m u live) p eight x)
+    (blMiss u fp p x saved keep (VnLive_rbp fp saved m u live))
+    (fun (q : Nat) (clear : VnOutside fp q) => trans Nat (vnPut fp u i x q) (u q) (m q)
+      (srStore_outside u q eight p x (clear i hi)) (VnLive_frame fp saved m u live q clear))
+
+theorem vqHigh (fp : Nat) (layout : VnLayout fp) (u : SpMap) (j x i y : Nat)
+    (lo : Le (add i eight) j) (hi : Le j ib28) (read : Eq Nat (vnHome fp u i) y) :
+    Eq Nat (vnHome fp (vnPut fp u j x) i) y :=
+  blMiss u (swSub fp i) (swSub fp j) x y (vqGap fp layout i j lo hi) read
+
+theorem vqFlip (x y : Nat) (miss : Same (beq x y) no) : Same (beq y x) no :=
+  bit_cases (beq y x) (Same (beq y x) no)
+    (fun (hit : Holds (beq y x)) => holds_no
+      (miss Holds (beq_complete x y (symm Nat y x (beq_sound y x hit)))) (Same (beq y x) no))
+    (fun (h : Same (beq y x) no) => h)
+
+theorem vqLow (fp : Nat) (layout : VnLayout fp) (u : SpMap) (i x j y : Nat)
+    (lo : Le (add i eight) j) (hi : Le j ib28) (read : Eq Nat (vnHome fp u j) y) :
+    Eq Nat (vnHome fp (vnPut fp u i x) j) y :=
+  let apart := vqGap fp layout i j lo hi;
+  let p := swSub fp i;
+  let q := swSub fp j;
+  blMiss u q p x y (fun (s : Nat) (hs : Lt s eight) (t : Nat) (ht : Lt t eight) =>
+    vqFlip (add p t) (add q s) (apart t ht s hs)) read
+
+# Both scratch spills are below all three loop homes.
+theorem vqSpill (fp saved : Nat) (m u : SpMap) (a b : Nat) (layout : VnLayout fp)
+    (start : VnAt fp saved m u a b) (i x : Nat) (lo : Le ib20 i) (hi : Le i ib28) :
+    VnAt fp saved m (vnPut fp u i x) a b :=
+  let keep := vqHigh fp layout u i x;
+  VnAt_mk fp saved m (vnPut fp u i x) a b
+    (vqStore fp saved m u layout (VnAt_live fp saved m u a b start) i x (le_trans eight ib20 i decide lo) hi)
+    (keep ib08 a (le_trans ib10 ib20 i decide lo) hi (VnAt_first fp saved m u a b start))
+    (keep ib10 b (le_trans ib18 ib20 i decide lo) hi (VnAt_second fp saved m u a b start))
+    (keep ib18 zero lo hi (VnAt_mode fp saved m u a b start))
+
+# A one-byte load only needs agreement at the single wrapped address.
+# Its bound comes from the current, byte-valued RAM, not a new premise on m.
+theorem vqByte (fp saved : Nat) (m u : SpMap) (live : VnLive fp saved m u) (p : Nat) (safe : VnClear fp p) :
+    Eq Nat (vnByte u p) (vnByte m p) :=
+  let q := swAdd p zero;
+  congr Nat Nat (add zero) (u q) (m q) (VnLive_frame fp saved m u live q safe)
+
+theorem vqBound (fp saved : Nat) (m u : SpMap) (live : VnLive fp saved m u) (p : Nat)
+    (read : Eq Nat (vnByte u p) (vnByte m p)) : Lt (vnByte m p) swBase :=
+  read (fun (x : Nat) => Lt x swBase)
+    (le_trans (succ (vnByte u p)) (pow2 eight) swBase
+      (blLoadBound u (VnLive_bytes fp saved m u live) one (swAdd p zero)) (pow2_mono eight ib38))

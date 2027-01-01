@@ -720,6 +720,43 @@ reapprove source changes, and check the displacement, CALL duration, return
 register, push alias and nested address. [rhDoneField](DrawPlacement.form)
 checks the terminal MOV independently so its mutation fails by type.
 
+### Loaded exact name comparison
+
+[nameLoaded](NameLoaded.form) checks the reflected `brEq` and `brCompare`
+bodies and their actual 70-site, 273-byte image in one replay. The caller
+starts at ordinal 57. Its ninth instruction pushes base + 263 and calls
+ordinal zero with fold mode zero. [vnPlace](NameLanding.form) resolves
+the backward displacement (-263), both null exits and the loop branches
+even with an appended image. Neither `brFold` CALL is executed.
+
+[The input bound](NameBound.form) is a zero byte at a specified offset of
+the right key, not a supplied comparison or stopping point. Both wrapped
+cursor ranges through that offset must be clear of the two frames and
+the nested link. [vnBound](NameBound.form) constructs the first mismatch
+or shared terminator from entry bytes. [vsTrace](NameInvoke.form) preserves
+those observations across the wrapper stores and CALL. The result is 1
+exactly on a shared terminator after equal nonzero pairs with neither
+initial pointer null. A null pointer or unequal byte returns 0.
+
+| Path | Instructions from `brCompare` | Instructions from `brEq` |
+| --- | ---: | ---: |
+| First pointer null | 13 | 26 |
+| Only the second pointer null | 17 | 30 |
+| **k** equal nonzero pairs, then mismatch or shared zero | `31 + 23k` | `44 + 23k` |
+
+[vsRun](NamePair.form) joins the actual CALL to [the comparison](NameRun.form)
+and [the wrapper return](NameReturn.form). Each terminal pair takes 14
+instructions from loop head to the result MOV, then three through RET.
+The result spill and reload, LEAVE and second RET take four more. The
+returned RAX equals the [reflected result](NameReflect.form), RBP and
+RSP are restored as specified, the world is unchanged and RAM agrees
+outside the two frames and pushed link. The proof requires byte RAM,
+bounded ABI inputs, 104 bytes below entry RSP, bounded resident text, and
+the original return word for an internal return. It does not establish
+that a particular caller supplied a terminated literal or connect the
+Canvas CALL by itself. Controls change both code and RX operands, reapprove
+wrong bodies and flows, and challenge the read address, links and clocks.
+
 ## Concrete documents, every pixel
 
 Before publication [document_proof.py](document_proof.py) starts the same

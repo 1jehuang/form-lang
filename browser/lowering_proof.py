@@ -10,6 +10,7 @@ Paint executes the real canvas CALL up to the first comparison or the
 white return and fill argument reloads. Its post-fill dispatch either
 returns after skipping the list or reaches the first visible draw. The
 linked draw proof continues through its CALL to RET or the brLink site.
+A separate loaded job executes brEq and brCompare on a terminated key.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -51,6 +52,9 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'DrawTable', 'DrawSites', 'DrawEntry', 'DrawEmpty', 'DrawLink', 'DrawPlacement', 'DrawReflect',
           'DrawLoaded', 'DrawCaller', 'DrawLanding', 'DrawWindow', 'DrawMemory', 'DrawBody', 'DrawFirst',
           'DrawResident',
+          'NameSites', 'NamePlacement', 'NameLanding', 'NameScan', 'NameFrame', 'NameEntry', 'NameExit',
+          'NameKeep', 'NameRead', 'NameStep', 'NameAgain', 'NameLoop', 'NameRun', 'NameBound', 'NameReflect',
+          'NameCaller', 'NameInvoke', 'NameRestore', 'NameReturn', 'NamePair', 'NameMatch', 'NameLoaded',
           'OverlayImage', 'OverlayCall', 'OverlaySites', 'OverlayPlacement', 'OverlayEntry', 'OverlayFind',
           'OverlayFrame', 'StackWords', 'OverlayRun', 'OverlaySource', 'OverlayResult',
           'OverlayTailSites', 'OverlayTail', 'OverlayMemory', 'OverlayContinue', 'OverlayPublish',
@@ -59,7 +63,7 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'PointerState', 'PointerFrame', 'PointerKeep', 'PointerResume', 'PointerProduct', 'PointerVertical',
           'PointerGuards', 'PointerChoice', 'PointerLoaded', 'PointerResult',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = '32219a07389a15b3e7cef695be0390c428b30c4994eec949afbdffd560bd449f'
+PIN = '52f896e1505a1c12b5c092049aa7af05c4ac1d03fa91bf81993550cfd89a2cc4'
 
 
 # This is the transitive rfOverlay inventory in approved declaration order.
@@ -490,6 +494,35 @@ def _draw(work, source, profile, procs):
     _linked(work, 'DrawResident', (*run, *pair, *DRAW_SITES, 'verifiedPaint', 'pt_bytes_brPaint_0', *DRAW_LINK))
 
 
+def _name_image(work, procs):
+    group = _interval(procs, ['brCompare', 'brEq'])
+    compare, equal = group
+    require((len(compare.code), len(compare.data), len(equal.code), len(equal.data)) == (57, 227, 13, 46),
+            'changed comparison pair placement')
+    require([(j, s.target) for j, s in enumerate(compare.code) if s.op == 'C'] ==
+            [(29, 'fk_1_brFold'), (32, 'fk_1_brFold')] and
+            [(j, s.target) for j, s in enumerate(equal.code) if s.op == 'C'] == [(8, 'fk_3_brCompare')],
+            'changed comparison calls')
+    return machine.quote(work, 'Names', group, prefix='vn_')
+
+
+NAME_SITES = ('vn_bytes_brCompare_0', 'vn_bytes_brEq_0', 'vnReads', 'vnLoad', 'vnLayout', 'vnCallCut',
+              'vnCallCount', 'vnCallWidth', 'vnRetIp', 'vnIpFit', 'vnCallBack', 'vnLoopBack', 'vnToEntry',
+              'vnToLoop', 'vnToSame', 'vnToMiss', 'vnToHit', 'vnResolved', 'vnPlace', 'vnResident', 'vsReturnIp')
+NAME_STEPS = ('vlPush', 'vlInit', 'vlEnter', 'vnStart', 'vnFirstNull', 'vnSecondNull', 'vqByte', 'vqRead',
+              'vqDifferent', 'vqSame', 'vqAgain', 'vnLoop', 'vlWord', 'vlCheck', 'vlRet', 'vnFinish',
+              'vnResult', 'vnBit', 'vnScan', 'vnRun', 'vsEntry', 'vsCall', 'vmRead', 'vmWalk', 'vsTrace',
+              'viFrame', 'viRbp', 'viLink', 'viCheck', 'viRet', 'viRun', 'vsFinish', 'vsFit', 'vsRun')
+NAME_SOURCE = ('vnsCalled', 'vnsCycle', 'vnsWalkSource', 'vnsCompareSource', 'vnSource', 'vnsVisit',
+               'vnsWalkBound', 'vnBound', 'nameAgreement', 'nameLoaded')
+
+
+def _names(work, source, profile, procs):
+    _, image = _name_image(work, procs)
+    _projected(work, 'CompareNames', 'NameLoaded', _paint_rows(source, profile),
+               (*image, *NAME_SITES, *NAME_STEPS, *NAME_SOURCE))
+
+
 def _overlay_image(work, procs):
     starts = [i for i, p in enumerate(procs) if p.name == 'rfOverlay']
     require(len(starts) == 1, 'missing or repeated rfOverlay')
@@ -546,3 +579,4 @@ def check(work, source, pin, procs):
     _paint(work, source, profile, procs)
     _canvas(work, source, profile, procs)
     _draw(work, source, profile, procs)
+    _names(work, source, profile, procs)

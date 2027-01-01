@@ -1,0 +1,129 @@
+import NameScan
+import PaintReflect
+
+# Interpret the two procedures on the same byte map. Only read8 is
+# enabled, at the next cut. In particular neither brFold call can run.
+def VnsRun : Type1 := PxMem -> Prop
+def VnsRet : Type1 := Av -> VnsRun
+def VnsCall : Type1 := Av -> Av -> Av -> VnsRet -> VnsRun
+def VnsCut : Type1 := Av -> Av -> Av -> VnsRun
+def VnsSame : Type1 := Av -> Av -> Av -> Av -> VnsRun
+def VnsLinks (A : Type1) : Type1 :=
+  (Av -> VnsRet -> VnsRun) -> VnsCut -> VnsSame -> VnsRun -> A
+
+def vnsReject (s : PxMem) : Prop := FFalse
+def vnsDeny (a i : Av) (k : VnsRet) : VnsRun := vnsReject
+def vnsRead (a i : Av) (k : VnsRet) (s : PxMem) : Prop :=
+  k (av (srLoad (s Nat) (swAdd (avN a) (avN i)) one)) s
+
+def vnsHooks (A : Type1) (ret : VnsRet) (read : Read Av VnsRun) (body : FHooks Av PxMem A) : A :=
+  let test := fun (cond : Nat -> Nat -> Prop) (x y : Av) (t f : VnsRun) (s : PxMem) =>
+    FChoice (cond (avN x) (avN y)) (t s) (f s);
+  let forbid := fun (a i v : Av) (k : VnsRun) => vnsReject;
+  body avLit ret (test (Eq Nat)) (test Lt)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) vnsDeny vnsDeny read vnsDeny vnsDeny vnsDeny
+    forbid forbid forbid forbid
+
+def vnsPart (A : Type1) (ret : VnsRet) (read : Read Av VnsRun) (body : FHooks Av PxMem (VnsLinks A)) :
+    VnsCut -> VnsSame -> VnsRun -> A :=
+  vnsHooks (VnsLinks A) ret read body (fun (x : Av) (k : VnsRet) => vnsReject)
+
+def vnsNoNext (a b mode : Av) : VnsRun := vnsReject
+def vnsNoSame (a b mode x : Av) : VnsRun := vnsReject
+
+def vnsMiss (ret : VnsRet) : VnsRun :=
+  vnsPart VnsRun ret vnsDeny (ArchBody_brCompare_no Av VnsRun) vnsNoNext vnsNoSame vnsReject
+
+def vnsSame (ret : VnsRet) (next : VnsCut) : VnsSame :=
+  vnsPart VnsSame ret vnsDeny (ArchBody_brCompare_same Av VnsRun) next vnsNoSame vnsReject
+
+def vnsLoop (ret : VnsRet) (next : VnsCut) : VnsCut :=
+  vnsPart VnsCut ret vnsRead (ArchBody_brCompare_next Av VnsRun) vnsNoNext (vnsSame ret next) (vnsMiss ret)
+
+def vnsEntry (ret : VnsRet) (next : VnsCut) : VnsCut :=
+  vnsPart VnsCut ret vnsDeny (ArchBody_brCompare Av VnsRun) next vnsNoSame (vnsMiss ret)
+
+# Least closure at next. A backedge from same must supply the run at
+# both advanced cursors and the mode passed by the actual reflected cut.
+def VnsStep (ret : VnsRet) (next : VnsCut) : Prop :=
+  forall (a b mode : Av) (s : PxMem), vnsLoop ret next a b mode s -> next a b mode s
+
+def vnsCompare (a b mode : Av) (ret : VnsRet) (s : PxMem) : Prop :=
+  forall (next : VnsCut), VnsStep ret next -> vnsEntry ret next a b mode s
+
+def vnsEqual (call : VnsCall) (ret : VnsRet) : Av -> Av -> VnsRun :=
+  vnsHooks (VnsCall -> Av -> Av -> VnsRun) ret vnsDeny (ArchBody_brEq Av VnsRun) call
+
+def vnsPost (m : SpMap) (value : Nat) (r : Av) (s : PxMem) : Prop :=
+  PaintPost value m (avN r) (s Nat)
+
+def VnExec (a b : Nat) (m : SpMap) (value : Nat) : Prop :=
+  vnsEqual vnsCompare (vnsPost m value) (av a) (av b) (pxMem m)
+
+# Keep the callee and continuation abstract here. Conversion checks the
+# exact-mode call in brEq, including its arguments and result forwarding.
+theorem vnsCalled (call : VnsCall) (ret : VnsRet) (a b : Av) (s : PxMem)
+    (run : call a b (av zero) ret s) : vnsEqual call ret a b s := run
+
+def VnsAtNext (next : VnsCut) (m : SpMap) (a b : Nat) : Prop :=
+  next (av a) (av b) (av zero) (pxMem m)
+
+def VnsMatch (ret : VnsRet) (next : VnsCut) (m : SpMap) (a b : Nat) : Prop :=
+  FChoice (Eq Nat (vnByte m a) zero) (ret (av one) (pxMem m)) (VnsAtNext next m (vnNext a) (vnNext b))
+
+def VnsUnequal (ret : VnsRet) (m : SpMap) : Prop :=
+  FChoice (Eq Nat zero zero) (ret (av zero) (pxMem m)) FFalse
+
+# Both unsigned loads, the equality test, and the same and no cuts are
+# checked together. A mismatch must take the fold == 0 branch.
+theorem vnsCycle (ret : VnsRet) (next : VnsCut) (step : VnsStep ret next) (m : SpMap) (a b : Nat)
+    (run : FChoice (Eq Nat (vnByte m a) (vnByte m b)) (VnsMatch ret next m a b) (VnsUnequal ret m)) :
+    VnsAtNext next m a b := step (av a) (av b) (av zero) (pxMem m) run
+
+theorem vnsWalkSource (safe : VnSafe) (m : SpMap) (a b k value : Nat)
+    (trace : VnWalk safe m a b k value) (ret : VnsRet) (next : VnsCut) (step : VnsStep ret next) :
+    ret (av value) (pxMem m) -> VnsAtNext next m a b :=
+  let end := fun (v : Nat) => ret (av v) (pxMem m);
+  let go := VnsAtNext next m;
+  let advance := fun (x y : Nat) => go (vnNext x) (vnNext y);
+  let run := fun (x y i v : Nat) => end v -> go x y;
+  let byte := vnByte m;
+  let equal := fun (x y : Nat) => Eq Nat (byte x) (byte y);
+  let cycle := vnsCycle ret next step m;
+  trace run
+    (fun (x y : Nat) (sx : safe x) (sy : safe y) (zx : Eq Nat (byte x) zero) (zy : Eq Nat (byte y) zero)
+        (done : end one) =>
+      cycle x y (fYes (equal x y) (VnsMatch ret next m x y) (VnsUnequal ret m)
+        (trans Nat (byte x) zero (byte y) zx (symm Nat (byte y) zero zy))
+        (fYes (Eq Nat (byte x) zero) (end one) (advance x y) zx done)))
+    (fun (x y : Nat) (sx : safe x) (sy : safe y) (diff : Not (equal x y)) (done : end zero) =>
+      cycle x y (fNo (equal x y) (VnsMatch ret next m x y) (VnsUnequal ret m) diff
+        (fYes (Eq Nat zero zero) (end zero) FFalse (eq_refl zero) done)))
+    (fun (x y i v : Nat) (sx : safe x) (sy : safe y) (same : equal x y) (more : Not (Eq Nat (byte x) zero))
+        (tail : run (vnNext x) (vnNext y) i v) (done : end v) =>
+      cycle x y (fYes (equal x y) (VnsMatch ret next m x y) (VnsUnequal ret m) same
+        (fNo (Eq Nat (byte x) zero) (end one) (advance x y) more (tail done))))
+
+theorem vnsCompareSource (safe : VnSafe) (m : SpMap) (a b steps value : Nat)
+    (trace : VnExact safe m a b steps value) (ret : VnsRet) (done : ret (av value) (pxMem m)) :
+    vnsCompare (av a) (av b) (av zero) ret (pxMem m) :=
+  fun (next : VnsCut) (step : VnsStep ret next) =>
+    let end := fun (v : Nat) => ret (av v) (pxMem m);
+    let go := VnsAtNext next m a b;
+    let test := FChoice (Eq Nat b zero) (end zero) go;
+    let run := fun (i v : Nat) => end v -> FChoice (Eq Nat a zero) (end zero) test;
+    trace run
+      (fun (za : Eq Nat a zero) (finish : end zero) => fYes (Eq Nat a zero) (end zero) test za finish)
+      (fun (na : Not (Eq Nat a zero)) (zb : Eq Nat b zero) (finish : end zero) =>
+        fNo (Eq Nat a zero) (end zero) test na (fYes (Eq Nat b zero) (end zero) go zb finish))
+      (fun (k v : Nat) (na : Not (Eq Nat a zero)) (nb : Not (Eq Nat b zero))
+          (walk : VnWalk safe m a b k v) (finish : end v) =>
+        fNo (Eq Nat a zero) (end zero) test na (fNo (Eq Nat b zero) (end zero) go nb
+          (vnsWalkSource safe m a b k v walk ret next step finish))) done
+
+theorem vnSource (safe : VnSafe) (m : SpMap) (a b steps value : Nat)
+    (trace : VnExact safe m a b steps value) : VnExec a b m value :=
+  let ret := vnsPost m value;
+  vnsCalled vnsCompare ret (av a) (av b) (pxMem m)
+    (vnsCompareSource safe m a b steps value trace ret (and_intro (eq_refl value) (eq_refl m)))

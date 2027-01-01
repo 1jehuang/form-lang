@@ -1,0 +1,159 @@
+import NameEntry
+
+# A known continuation is checked against the ORIGINAL word at entry
+# RSP. No hypothesis describes the return address in the final RAM.
+def VnLink (chain : NList) (ip : SpMap) (top : Nat) (m : SpMap) : Prop :=
+  listRec (fun (l : NList) => Prop) Truth
+    (fun (next : Nat) (tail : NList) (unused : Prop) => Eq Nat (srLoad m top eight) (ip next)) chain
+
+def vnReturn (chain : NList) (v : Nat) (a u world : SpMap) : SpConfig :=
+  listRec (fun (l : NList) => SpConfig) (spconfig (succ (succ (vnExit v))) nil (spstate a u world) yes no)
+    (fun (next : Nat) (tail : NList) (unused : SpConfig) => blAtSite tail next a u world) chain
+
+def VnPost (chain : NList) (r m world : SpMap) (v : Nat) (z : SpConfig) : Prop :=
+  forall (Q : Prop), (forall (a u : SpMap), Eq SpConfig z (vnReturn chain v a u world) ->
+    Eq Nat (a zero) v -> Eq Nat (a eight) (r eight) -> Eq Nat (a seven) (swAdd (r seven) eight) ->
+    VnLive (vnBase r) (r eight) m u -> Q) -> Q
+
+theorem vlTop (r m : SpMap) (entry : VnEntry r m) : Eq Nat (swAdd (vnBase r) eight) (r seven) :=
+  sgPop (r seven) (vlRoom r m entry) (VnEntry_rsp r m entry)
+
+# Byte-by-byte, all eight bytes at RSP are above the PUSH and every
+# possible write to a home through -40(%rbp), even after many iterations.
+theorem vlWord (r m : SpMap) (entry : VnEntry r m) (u : SpMap) (live : VnLive (vnBase r) (r eight) m u) :
+    Eq Nat (srLoad u (swAdd (vnBase r) eight) eight) (srLoad m (r seven) eight) :=
+  let fp := vnBase r;
+  let top := r seven;
+  let back := sgRestore top eight (vlRoom r m entry) (VnEntry_rsp r m entry);
+  let layout := vnStackLayout r m entry;
+  let room := @and_left (Le ib30 fp) (Lt (add fp eight) swBase) layout;
+  let upper := @and_right (Le ib30 fp) (Lt (add fp eight) swBase) layout;
+  let safe := fun (i : Nat) (hi : Le i ib28) => back (fun (p : Nat) => BlApart p (swSub fp i))
+    (sgAbove fp i (le_trans i ib30 fp (le_trans i ib28 ib30 hi decide) room) upper);
+  let frame := VnLive_frame fp (r eight) m u live;
+  symm Nat (swAdd fp eight) top (vlTop r m entry) (fun (p : Nat) => Eq Nat (srLoad u p eight) (srLoad m top eight))
+    (bdLocal u m top eight (fun (j : Nat) (hj : Lt j eight) =>
+      frame (add top j) (fun (i : Nat) (hi : Le i ib28) => safe i hi j hj)))
+
+# Lookup requires each actual immediate and its encoding. LEAVE and RET
+# have identical encodings at both exits, but distinct physical sites.
+def vlMov (v : Nat) : SxSite :=
+  sxOrd so_l v ib30 (pick NList (beq v zero) (siBytes vnT51) (siBytes vnT54))
+
+def VlSites (code : SxCode) (v : Nat) : Prop :=
+  let pc := vnExit v;
+  forall (Q : Prop), (Eq SxSite (code pc) (vlMov v) -> Eq SxSite (code (succ pc)) vnT52 ->
+    Eq SxSite (code (succ (succ pc))) vnT53 -> Q) -> Q
+
+theorem vlSites (code : SxCode) (left right : Nat) (sites : VnCode code left right)
+    (v : Nat) (bit : Or (Eq Nat v zero) (Eq Nat v one)) : VlSites code v :=
+  bit (VlSites code v)
+    (fun (h : Eq Nat v zero) => symm Nat v zero h (VlSites code)
+      (fun (Q : Prop) (give : Eq SxSite (code ib33) vnT51 -> Eq SxSite (code ib34) vnT52 ->
+          Eq SxSite (code ib35) vnT53 -> Q) => give (sites ib33 decide) (sites ib34 decide) (sites ib35 decide)))
+    (fun (h : Eq Nat v one) => symm Nat v one h (VlSites code)
+      (fun (Q : Prop) (give : Eq SxSite (code ib36) vnT54 -> Eq SxSite (code ib37) vnT55 ->
+          Eq SxSite (code ib38) vnT56 -> Q) => give (sites ib36 decide) (sites ib37 decide) (sites ib38 decide)))
+
+def vlLeave (v : Nat) (a u : SpMap) : SpMap :=
+  upd (upd (upd a zero v) seven (swAdd (a eight) eight)) eight (srLoad u (a eight) eight)
+def vlPop (v : Nat) (a u : SpMap) : SpMap := upd (vlLeave v a u) seven (swAdd (swAdd (a eight) eight) eight)
+
+# Isolate sxResume's test. A failed comparison faults at the RET, with
+# the original logical chain and the physical link still unpopped.
+theorem vlCheck (next : Nat) (tail : NList) (v : Nat) (a u world ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (ok : Bit) (test : Eq Bit (beq (ip next) (srLoad u (swAdd (a eight) eight) eight)) ok) :
+    Eq SpConfig (blHead (cons next tail) (succ (succ (vnExit v))) (vlLeave v a u) u world ip raw env vnT53)
+      (pick SpConfig ok (blAtSite tail next (vlPop v a u) u world)
+        (spconfig (succ (succ (vnExit v))) (cons next tail) (spstate (vlLeave v a u) u world) yes yes)) :=
+  let pc := succ (succ (vnExit v));
+  let saved := srLoad u (swAdd (a eight) eight) eight;
+  let good := spresult (spstate (vlPop v a u) u world) ib30 saved no no no;
+  let bad := spresult (spstate (vlLeave v a u) u world) ib30 zero no yes no;
+  let start := blAtSite (cons next tail) pc (vlLeave v a u) u world;
+  let fetch := sxFetch (fun (i : Nat) => vnT53);
+  let run := fun (b : Bit) =>
+    let eval := fun (c : SpConfig) (tag : MeTag) (bytes : NList) => pick SpResult b good bad;
+    shFinal (spRun (spMachine fetch eval blQuiet env) one start);
+  let end := fun (b : Bit) => pick SpConfig b (blAtSite tail next (vlPop v a u) u world)
+    (spconfig pc (cons next tail) (spstate (vlLeave v a u) u world) yes yes);
+  trans SpConfig (run (beq (ip next) saved)) (run ok) (end ok)
+    (congr Bit SpConfig run (beq (ip next) saved) ok test)
+    (bitInd (fun (b : Bit) => Eq SpConfig (run b) (end b)) (refl SpConfig (end yes)) (refl SpConfig (end no)) ok)
+
+theorem vlRet (chain : NList) (v : Nat) (a u world ip : SpMap) (raw : SpEval) (env : SpEnv) (top : Nat) (m : SpMap)
+    (word : Eq Nat (srLoad u (swAdd (a eight) eight) eight) (srLoad m top eight)) (link : VnLink chain ip top m) :
+    Eq SpConfig (blHead chain (succ (succ (vnExit v))) (vlLeave v a u) u world ip raw env vnT53)
+      (vnReturn chain v (vlPop v a u) u world) :=
+  let pc := succ (succ (vnExit v));
+  let end := fun (l : NList) => vnReturn l v (vlPop v a u) u world;
+  let P := fun (l : NList) => VnLink l ip top m ->
+    Eq SpConfig (blHead l pc (vlLeave v a u) u world ip raw env vnT53) (end l);
+  let saved := srLoad u (swAdd (a eight) eight) eight;
+  siListInd P (fun (h : Truth) => refl SpConfig (end nil))
+    (fun (next : Nat) (tail : NList) (ih : P tail) (h : Eq Nat (srLoad m top eight) (ip next)) =>
+      vlCheck next tail v a u world ip raw env yes
+        (beq_complete (ip next) saved (symm Nat saved (ip next) (trans Nat saved (srLoad m top eight) (ip next) word h))))
+    chain link
+
+# Execute MOV, LEAVE and RET in the same machine, including the checked
+# return edge. The final configuration is supplied by the RET proof.
+theorem vlTriple (code : SxCode) (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList)
+    (v : Nat) (sites : VlSites code v) (a u world : SpMap) (end : SpConfig)
+    (ret : Eq SpConfig (blHead chain (succ (succ (vnExit v))) (vlLeave v a u) u world ip raw env vnT53) end) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (fun (d : SpConfig) => Eq SpConfig d end)
+      three (blAtSite chain (vnExit v) a u world) :=
+  let pc := vnExit v;
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let post := fun (d : SpConfig) => Eq SpConfig d end;
+  let edge := fun (p : Nat) (x : SpMap) => blPeek chain code p x u world ip raw env;
+  let c0 := blAtSite chain pc a u world;
+  let c1 := blAtSite chain (succ pc) (upd a zero v) u world;
+  let c2 := blAtSite chain (succ (succ pc)) (vlLeave v a u) u world;
+  sites (BlAfter step post three c0)
+    (fun (s0 : Eq SxSite (code pc) (vlMov v)) (s1 : Eq SxSite (code (succ pc)) vnT52)
+        (s2 : Eq SxSite (code (succ (succ pc))) vnT53) =>
+      let mov := edge pc a (vlMov v) c1 s0 (refl SpConfig c1);
+      let leave := edge (succ pc) (upd a zero v) vnT52 c2 s1 (refl SpConfig c2);
+      let pop := edge (succ (succ pc)) (vlLeave v a u) vnT53 end s2 ret;
+      blStep step post two c0 c1 mov (blStep step post one c1 c2 leave pop))
+
+theorem vlPost (chain : NList) (r m world : SpMap) (entry : VnEntry r m) (v : Nat) (a u : SpMap)
+    (base : Eq Nat (a eight) (vnBase r)) (live : VnLive (vnBase r) (r eight) m u) :
+    VnPost chain r m world v (vnReturn chain v (vlPop v a u) u world) :=
+  let fp := vnBase r;
+  let out := vlPop v a u;
+  let end := vnReturn chain v out u world;
+  let top := swAdd (a eight) eight;
+  let rbp := trans Nat (out eight) (srLoad u fp eight) (r eight)
+    (congr Nat Nat (fun (p : Nat) => srLoad u p eight) (a eight) fp base) (VnLive_rbp fp (r eight) m u live);
+  let restore := trans Nat top (swAdd fp eight) (r seven)
+    (congr Nat Nat (fun (p : Nat) => swAdd p eight) (a eight) fp base) (vlTop r m entry);
+  let rsp := congr Nat Nat (fun (p : Nat) => swAdd p eight) top (r seven) restore;
+  fun (Q : Prop) (give : forall (b ram : SpMap), Eq SpConfig end (vnReturn chain v b ram world) ->
+      Eq Nat (b zero) v -> Eq Nat (b eight) (r eight) -> Eq Nat (b seven) (swAdd (r seven) eight) ->
+      VnLive fp (r eight) m ram -> Q) =>
+    give out u (refl SpConfig end) (refl Nat v) rbp rsp live
+
+theorem vnFinish (code : SxCode) (left right : Nat) (sites : VnCode code left right)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VnEntry r m)
+    (link : VnLink chain ip (r seven) m) (v : Nat) (bit : Or (Eq Nat v zero) (Eq Nat v one)) (z : SpConfig)
+    (at : VnEnd chain (vnBase r) (vnSp r) (r eight) m world (vnExit v) z) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (VnPost chain r m world v) three z :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let post := VnPost chain r m world v;
+  let goal := BlAfter step post three;
+  let fp := vnBase r;
+  let pc := vnExit v;
+  let exit := vlSites code left right sites v bit;
+  at (goal z) (fun (a u : SpMap) (same : Eq SpConfig z (blAtSite chain pc a u world))
+      (base : Eq Nat (a eight) fp) (sp : Eq Nat (a seven) (vnSp r)) (live : VnLive fp (r eight) m u) =>
+    let start := blAtSite chain pc a u world;
+    let end := vnReturn chain v (vlPop v a u) u world;
+    let word := symm Nat (a eight) fp base
+      (fun (p : Nat) => Eq Nat (srLoad u (swAdd p eight) eight) (srLoad m (r seven) eight))
+      (vlWord r m entry u live);
+    let ret := vlRet chain v a u world ip raw env (r seven) m word link;
+    let run := vlTriple code ip raw env chain v exit a u world end ret;
+    symm SpConfig z start same goal (symm SpConfig (shFinal (spRun step three start)) end run post
+      (vlPost chain r m world entry v a u base live)))

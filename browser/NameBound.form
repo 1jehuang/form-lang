@@ -1,0 +1,95 @@
+import CssTypes
+import NameScan
+
+# Includes the byte after n advances. Cursor arithmetic is swAdd, so
+# shifting a safety certificate needs no monotonicity or no-wrap premise.
+def vnIter : Nat -> Nat -> Nat :=
+  natRec (fun (n : Nat) => Nat -> Nat) (fun (p : Nat) => p)
+    (fun (n : Nat) (rest : Nat -> Nat) (p : Nat) => rest (vnNext p))
+
+def VnThrough (safe : VnSafe) (p n : Nat) : Prop :=
+  forall (i : Nat), Le i n -> safe (vnIter i p)
+
+theorem vnsShift (safe : VnSafe) (p n : Nat) (ok : VnThrough safe p (succ n)) :
+    VnThrough safe (vnNext p) n :=
+  fun (i : Nat) (bound : Le i n) => ok (succ i) bound
+
+theorem vnsDecide (a b : Nat) : Or (Eq Nat a b) (Not (Eq Nat a b)) :=
+  fun (Q : Prop) (same : Eq Nat a b -> Q) (diff : Not (Eq Nat a b) -> Q) =>
+    bit_cases (beq a b) Q
+      (fun (hit : Holds (beq a b)) => same (beq_sound a b hit))
+      (fun (miss : Same (beq a b) no) => diff
+        (fun (bad : Eq Nat a b) => holds_no (miss Holds (beq_complete a b bad))))
+
+# The witness counts only pairs that are equal and nonzero. The final
+# pair is read at index k, so k <= n also bounds the furthest read.
+def VnsBounded (safe : VnSafe) (m : SpMap) (a b n : Nat) : Prop :=
+  forall (Q : Prop), (forall (k v : Nat), Le k n -> VnWalk safe m a b k v -> Q) -> Q
+
+theorem vnsVisit (safe : VnSafe) (m : SpMap) (a b n : Nat) (sa : safe a) (sb : safe b)
+    (tail : Not (Eq Nat (vnByte m b) zero) -> forall (Q : Prop),
+      (forall (k v : Nat), Le (succ k) n -> VnWalk safe m (vnNext a) (vnNext b) k v -> Q) -> Q) :
+    VnsBounded safe m a b n :=
+  let byte := vnByte m;
+  let test := fun (x y : Nat) => Eq Nat (byte x) (byte y);
+  let null := fun (x : Nat) => Eq Nat (byte x) zero;
+  let pred := Nat -> Nat -> Nat -> Nat -> Prop;
+  let hit := fun (P : pred) => forall (x y : Nat), safe x -> safe y -> null x -> null y -> P x y zero one;
+  let miss := fun (P : pred) => forall (x y : Nat), safe x -> safe y -> Not (test x y) -> P x y zero zero;
+  let more := fun (P : pred) => forall (x y i v : Nat), safe x -> safe y -> test x y -> Not (null x) ->
+    P (vnNext x) (vnNext y) i v -> P x y (succ i) v;
+  fun (Q : Prop) (use : forall (k v : Nat), Le k n -> VnWalk safe m a b k v -> Q) =>
+    vnsDecide (byte a) (byte b) Q
+      (fun (same : test a b) => vnsDecide (byte b) zero Q
+        (fun (stop : null b) => use zero one (le_zero n)
+          (fun (P : pred) (yes : hit P) (no : miss P) (step : more P) =>
+            yes a b sa sb (trans Nat (byte a) (byte b) zero same stop) stop))
+        (fun (nz : Not (null b)) => tail nz Q
+          (fun (k v : Nat) (bound : Le (succ k) n) (walk : VnWalk safe m (vnNext a) (vnNext b) k v) =>
+            use (succ k) v bound (fun (P : pred) (yes : hit P) (no : miss P) (step : more P) =>
+              step a b k v sa sb same (fun (bad : null a) => nz (same (fun (x : Nat) => Eq Nat x zero) bad))
+                (walk P yes no step)))))
+      (fun (diff : Not (test a b)) => use zero zero (le_zero n)
+        (fun (P : pred) (yes : hit P) (no : miss P) (step : more P) => no a b sa sb diff))
+
+# Induct on the available right-key suffix, not the actual stopping
+# index. In the base case the right byte is zero and a backedge is impossible.
+theorem vnsWalkBound (safe : VnSafe) (m : SpMap) (a b n : Nat)
+    (left : VnThrough safe a n) (right : VnThrough safe b n) (stop : Eq Nat (vnByte m (vnIter n b)) zero) :
+    VnsBounded safe m a b n :=
+  let last := fun (j y : Nat) => Eq Nat (vnByte m (vnIter j y)) zero;
+  let P := fun (j : Nat) => forall (x y : Nat), VnThrough safe x j -> VnThrough safe y j ->
+    last j y -> VnsBounded safe m x y j;
+  natInd P
+    (fun (x y : Nat) (sx : VnThrough safe x zero) (sy : VnThrough safe y zero) (end : last zero y) =>
+      vnsVisit safe m x y zero (sx zero (le_zero zero)) (sy zero (le_zero zero))
+        (fun (nz : Not (last zero y)) (Q : Prop)
+            (use : forall (k v : Nat), Le (succ k) zero -> VnWalk safe m (vnNext x) (vnNext y) k v -> Q) =>
+          nz end Q))
+    (fun (j : Nat) (ih : P j) (x y : Nat) (sx : VnThrough safe x (succ j)) (sy : VnThrough safe y (succ j))
+        (end : last (succ j) y) =>
+      vnsVisit safe m x y (succ j) (sx zero (le_zero (succ j))) (sy zero (le_zero (succ j)))
+        (fun (nz : Not (last zero y)) =>
+          ih (vnNext x) (vnNext y) (vnsShift safe x j sx) (vnsShift safe y j sy) end))
+    n a b left right stop
+
+# Null checks occur only on entry. They are not repeated if an advancing
+# word-sized cursor wraps to zero. Neither input needs a known first match.
+theorem vnBound (safe : VnSafe) (m : SpMap) (a b n : Nat)
+    (left : VnThrough safe a n) (right : VnThrough safe b n) (stop : Eq Nat (vnByte m (vnIter n b)) zero) :
+    forall (Q : Prop), (forall (steps value : Nat), VnExact safe m a b steps value -> Q) -> Q :=
+  let first := fun (P : Nat -> Nat -> Prop) => Eq Nat a zero -> P ib0d zero;
+  let second := fun (P : Nat -> Nat -> Prop) => Not (Eq Nat a zero) -> Eq Nat b zero -> P ib11 zero;
+  let cost := fun (k : Nat) => add (add three (vnSteps k)) ib0e;
+  let scan := fun (P : Nat -> Nat -> Prop) => forall (k v : Nat),
+    Not (Eq Nat a zero) -> Not (Eq Nat b zero) -> VnWalk safe m a b k v -> P (cost k) v;
+  fun (Q : Prop) (use : forall (steps value : Nat), VnExact safe m a b steps value -> Q) =>
+    vnsDecide a zero Q
+      (fun (za : Eq Nat a zero) => use ib0d zero
+        (fun (P : Nat -> Nat -> Prop) (l : first P) (r : second P) (s : scan P) => l za))
+      (fun (na : Not (Eq Nat a zero)) => vnsDecide b zero Q
+        (fun (zb : Eq Nat b zero) => use ib11 zero
+          (fun (P : Nat -> Nat -> Prop) (l : first P) (r : second P) (s : scan P) => r na zb))
+        (fun (nb : Not (Eq Nat b zero)) => vnsWalkBound safe m a b n left right stop Q
+          (fun (k v : Nat) (bound : Le k n) (walk : VnWalk safe m a b k v) => use (cost k) v
+            (fun (P : Nat -> Nat -> Prop) (l : first P) (r : second P) (s : scan P) => s k v na nb walk))))

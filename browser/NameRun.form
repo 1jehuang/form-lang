@@ -1,0 +1,70 @@
+import NameLoop
+import NameExit
+
+# The result bit is determined by the original bytes, not by either
+# machine exit. In particular no caller supplies which MOV to execute.
+def VnBit (v : Nat) : Prop := Or (Eq Nat v zero) (Eq Nat v one)
+
+theorem vnFalse : VnBit zero :=
+  fun (Q : Prop) (miss : Eq Nat zero zero -> Q) (hit : Eq Nat zero one -> Q) => miss (eq_refl zero)
+
+theorem vnResult (safe : VnSafe) (m : SpMap) (a b k v : Nat) (walk : VnWalk safe m a b k v) : VnBit v :=
+  let byte := vnByte m;
+  walk (fun (x y i value : Nat) => VnBit value)
+    (fun (x y : Nat) (sx : safe x) (sy : safe y) (dx : Eq Nat (byte x) zero) (dy : Eq Nat (byte y) zero)
+        (Q : Prop) (miss : Eq Nat one zero -> Q) (hit : Eq Nat one one -> Q) => hit (eq_refl one))
+    (fun (x y : Nat) (sx : safe x) (sy : safe y) (ne : Not (Eq Nat (byte x) (byte y))) => vnFalse)
+    (fun (x y i value : Nat) (sx : safe x) (sy : safe y) (eq : Eq Nat (byte x) (byte y))
+        (nz : Not (Eq Nat (byte x) zero)) (ih : VnBit value) => ih)
+
+theorem vnBit (safe : VnSafe) (m : SpMap) (a b n v : Nat) (trace : VnExact safe m a b n v) : VnBit v :=
+  trace (fun (steps value : Nat) => VnBit value) (fun (h : Eq Nat a zero) => vnFalse)
+    (fun (l : Not (Eq Nat a zero)) (h : Eq Nat b zero) => vnFalse)
+    (fun (k z : Nat) (l : Not (Eq Nat a zero)) (h : Not (Eq Nat b zero)) (w : VnWalk safe m a b k z) =>
+      vnResult safe m a b k z w)
+
+theorem vnScan (code : SxCode) (left right : Nat) (sites : VnCode code left right)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VnEntry r m)
+    (k v : Nat) (walk : VnWalk (VnClear (vnBase r)) m (r four) (r three) k v)
+    (z : SpConfig) (at : VnReady chain r m world z) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (VnEnd chain (vnBase r) (vnSp r) (r eight) m world (vnExit v)) (vnSteps k) z :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let fp := vnBase r;
+  let sp := vnSp r;
+  let post := VnEnd chain fp sp (r eight) m world (vnExit v);
+  let goal := BlAfter step post (vnSteps k);
+  let run := vnLoop code left right sites ip raw env chain m world (r eight) fp sp (r four) (r three) k v
+    (vnStackLayout r m entry) walk;
+  at (goal z) (fun (a u : SpMap) (same : Eq SpConfig z (blAtSite chain ib0e a u world))
+      (bp : Eq Nat (a eight) fp) (rsp : Eq Nat (a seven) sp) (live : VnAt fp (r eight) m u (r four) (r three)) =>
+    symm SpConfig z (blAtSite chain ib0e a u world) same goal (run a u bp rsp live))
+
+# Entry through both guards, the exact-mode scan if needed, and the
+# selected MOV, LEAVE and RET. The scan and null paths use one IP map.
+theorem vnRun (code : SxCode) (left right : Nat) (sites : VnCode code left right)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VnEntry r m)
+    (link : VnLink chain ip (r seven) m) (steps value : Nat)
+    (trace : VnExact (VnClear (vnBase r)) m (r four) (r three) steps value) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (VnPost chain r m world value) steps
+      (blAtSite chain zero r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let start := blAtSite chain zero r m world;
+  let safe := VnClear (vnBase r);
+  let post := VnPost chain r m world;
+  let ready := VnReady chain r m world;
+  let end := fun (v : Nat) => VnEnd chain (vnBase r) (vnSp r) (r eight) m world (vnExit v);
+  let finish := vnFinish code left right sites ip raw env chain r m world entry link;
+  let a := r four;
+  let b := r three;
+  trace (fun (n v : Nat) => BlAfter step (post v) n start)
+    (fun (null : Eq Nat a zero) => rtJoin step ib0a three start (end zero) (post zero)
+      (vnFirstNull code left right sites ip raw env chain r m world entry null) (finish zero vnFalse))
+    (fun (first : Not (Eq Nat a zero)) (null : Eq Nat b zero) => rtJoin step ib0e three start (end zero) (post zero)
+      (vnSecondNull code left right sites ip raw env chain r m world entry first null) (finish zero vnFalse))
+    (fun (k v : Nat) (first : Not (Eq Nat a zero)) (second : Not (Eq Nat b zero)) (walk : VnWalk safe m a b k v) =>
+      let loop := vnScan code left right sites ip raw env chain r m world entry k v walk;
+      let done := finish v (vnResult safe m a b k v walk);
+      rtJoin step ib0e (add three (vnSteps k)) start ready (post v)
+        (vnStart code left right sites ip raw env chain r m world entry first second)
+        (fun (z : SpConfig) (at : ready z) => rtJoin step (vnSteps k) three z (end v) (post v) (loop z at) done))

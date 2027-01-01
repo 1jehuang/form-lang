@@ -1,0 +1,39 @@
+import NameStep
+import NameAgain
+
+# Stop at the result MOV. Its execution and the caller's return are not
+# part of vnSteps, but the saved RBP and the original frame still hold.
+theorem vqExit (step : SpStep) (chain : NList) (fp sp saved : Nat) (m world : SpMap) (a b pc : Nat) :
+    vqTail step chain fp sp saved m world a b pc zero (VnEnd chain fp sp saved m world pc) :=
+  fun (r u : SpMap) (base : Eq Nat (r eight) fp) (stack : Eq Nat (r seven) sp) (start : VnAt fp saved m u a b)
+      (Q : Prop) (give : forall (t w : SpMap), Eq SpConfig (blAtSite chain pc r u world) (blAtSite chain pc t w world) ->
+        Eq Nat (t eight) fp -> Eq Nat (t seven) sp -> VnLive fp saved m w -> Q) =>
+    give r u (refl SpConfig (blAtSite chain pc r u world)) base stack (VnAt_live fp saved m u a b start)
+
+# Eliminate the input walk, not a machine trace. Each terminal case uses
+# 14 steps. A matching nonzero pair takes 14 to reach the increment and
+# 9 more to resume the induction hypothesis at the updated pointer homes.
+theorem vnLoop (code : SxCode) (left right : Nat) (sites : VnCode code left right)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (m world : SpMap) (saved : Nat)
+    (fp sp a b k v : Nat) (layout : VnLayout fp) (walk : VnWalk (VnClear fp) m a b k v) :
+    vqTail (sxMachine code ip blPermit raw blQuiet env) chain fp sp saved m world a b ib0e (vnSteps k)
+      (VnEnd chain fp sp saved m world (vnExit v)) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let safe := VnClear fp;
+  let byte := vnByte m;
+  let post := fun (value : Nat) => VnEnd chain fp sp saved m world (vnExit value);
+  let loop := fun (x y i value : Nat) => vqTail step chain fp sp saved m world x y ib0e (vnSteps i) (post value);
+  let same := vqSame code left right sites ip raw env chain fp sp saved m world;
+  let different := vqDifferent code left right sites ip raw env chain fp sp saved m world;
+  let again := vqAgain code left right sites ip raw env chain fp sp saved m world;
+  let exit := vqExit step chain fp sp saved m world;
+  walk loop
+    (fun (x y : Nat) (sx : safe x) (sy : safe y) (dx : Eq Nat (byte x) zero) (dy : Eq Nat (byte y) zero) =>
+      same x y layout sx sy (trans Nat (byte x) zero (byte y) dx (symm Nat (byte y) zero dy))
+        yes (beq_complete (byte x) zero dx) zero (post one) (exit x y ib36))
+    (fun (x y : Nat) (sx : safe x) (sy : safe y) (ne : Not (Eq Nat (byte x) (byte y))) =>
+      different x y layout sx sy ne zero (post zero) (exit x y ib33))
+    (fun (x y i value : Nat) (sx : safe x) (sy : safe y) (eq : Eq Nat (byte x) (byte y))
+        (nz : Not (Eq Nat (byte x) zero)) (ih : loop (vnNext x) (vnNext y) i value) =>
+      same x y layout sx sy eq no (vqNe (byte x) zero nz) (add (vnSteps i) ib09) (post value)
+        (again x y layout (vnSteps i) (post value) ih))

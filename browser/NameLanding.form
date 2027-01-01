@@ -1,0 +1,142 @@
+import NamePlacement
+import LoadedContext
+import StackWords
+
+# At a cut, the resolved IP advances by the original byte widths. The
+# inserted targets do not affect this sum, even for a backward CALL.
+theorem vnStartIp (b : Nat) : forall (i : SiImage), Eq Nat (siIp b i zero) b :=
+  let P := fun (i : SiImage) => Eq Nat (siIp b i zero) b;
+  siInd P (refl Nat b) (fun (s : SxSite) (i : SiImage) (ih : P i) => refl Nat b)
+
+theorem vnBoundary (r : SeImage) (d : SpMap) : forall (l : SeImage) (b : Nat),
+    Eq Nat (siIp b (seResolve d (seAppend l r) b) (clCount l)) (clEnd l b) :=
+  let P := fun (l : SeImage) => forall (b : Nat),
+    Eq Nat (siIp b (seResolve d (seAppend l r) b) (clCount l)) (clEnd l b);
+  seInd P (fun (b : Nat) => vnStartIp b (seResolve d r b))
+    (fun (s : SeSite) (l : SeImage) (ih : P l) (b : Nat) =>
+      let p := siCount b (seBytes s);
+      let z := seResolve d (seAppend l r) p;
+      symm NList (siBytes (sePlace p d s)) (seBytes s) (sePlacedBytes p d s)
+        (fun (x : NList) => Eq Nat (siIp (siCount b x) z (clCount l)) (clEnd l p)) (ih p))
+
+# Cut after brEq's CALL at site 65. The prefix is the whole of brCompare
+# and the first nine sites of brEq, with 227 + 36 bytes in total.
+def vnThroughCall : SeImage := seAppend vnCompare (bmImage (rsTake vn_pp1_0 ib09) vn_dd1_0)
+def vnAfterCall : SeImage := sePush (bmSite so_m (lcByte vn_bk1 ibe8)) (bmImage vn_pp1_10 vn_dd1_10)
+
+theorem vnCallCut (tail : SeImage) :
+    Eq SeImage (seAppend vnImage tail) (seAppend vnThroughCall (seAppend vnAfterCall tail)) :=
+  refl SeImage (seAppend vnImage tail)
+theorem vnCallCount : Eq Nat (clCount vnThroughCall) ib42 := refl Nat ib42
+theorem vnCallWidth : Eq Nat (siLength (seText vnThroughCall)) (add encRadix seven) :=
+  refl Nat (add encRadix seven)
+
+theorem vnRetIp (tail : SeImage) (b : Nat) :
+    Eq Nat (siIp b (seLink b (seAppend vnImage tail)) ib42) (add b (add encRadix seven)) :=
+  let d := vnMap tail b;
+  let r := seAppend vnAfterCall tail;
+  let q := seAppend vnThroughCall r;
+  let ip := siIp b (seResolve d q b);
+  let end := vnCallWidth (fun (w : Nat) => Eq Nat (clEnd vnThroughCall b) (add b w)) (clWidth vnThroughCall b);
+  symm SeImage (seAppend vnImage tail) q (vnCallCut tail)
+    (fun (i : SeImage) => Eq Nat (siIp b (seResolve d i b) ib42) (add b (add encRadix seven)))
+    (vnCallCount (fun (n : Nat) => Eq Nat (ip n) (add b (add encRadix seven)))
+      (end (Eq Nat (ip (clCount vnThroughCall))) (vnBoundary r d vnThroughCall b)))
+
+theorem vnIpFit (b : Nat) (fits : VnFits b) : Lt (add b (add encRadix seven)) swBase :=
+  vnCodeBound b fits (add encRadix seven) decide
+
+# Signed rel32 f9 fe ff ff subtracts exactly that 263-byte offset.
+# The loop's 6b ff ff ff subtracts 149 from the post-JMP offset 209.
+theorem vnCallBack (b : Nat) (fits : VnFits b) : Eq Nat (vnCallIp b) b :=
+  let delta := add encRadix seven;
+  let ip := add b delta;
+  trans Nat (vnCallIp b) (swSub ip delta) b
+    (congr Nat Nat (swSub ip) (encMagnitude ibf9 ibfe ibff ibff) delta (refl Nat delta))
+    (sgExact ip (vnIpFit b fits) delta b (refl Nat ip))
+
+theorem vnLoopBack (b : Nat) (fits : VnFits b) : Eq Nat (vnLoopIp b) (add b ib3c) :=
+  let ip := add b ibd1;
+  trans Nat (vnLoopIp b) (swSub ip ib95) (add b ib3c)
+    (congr Nat Nat (swSub ip) (encMagnitude ib6b ibff ibff ibff) ib95 (refl Nat ib95))
+    (sgExact ip (vnCodeBound b fits ibd1 decide) ib95 (add b ib3c) (refl Nat ip))
+
+theorem vnToEntry (tail : SeImage) (b : Nat) (fits : VnFits b) :
+    Eq Nat (vnMap tail b (vnCallIp b)) zero :=
+  let d := vnMap tail b;
+  trans Nat (d (vnCallIp b)) (d b) zero (congr Nat Nat d (vnCallIp b) b (vnCallBack b fits))
+    (clAtStart (seAppend vnImage tail) b)
+
+# Check each cut against the complete assembled stream. Positive widths
+# before the cut make it the first site at its byte offset for every tail.
+def vnFront (pc : Nat) : SeImage := bmImage (rsTake vn_pp0_0 pc) vn_dd0_0
+def vnRest (tail : SeImage) : Nat -> SeImage := natRec (fun (n : Nat) => SeImage)
+  (seAppend vnImage tail) (fun (n : Nat) (r : SeImage) => rsDrop r)
+
+theorem vnTarget (tail : SeImage) (b ip off pc : Nat) (address : Eq Nat ip (add b off))
+    (cut : Eq SeImage (seAppend vnImage tail) (seAppend (vnFront pc) (vnRest tail pc)))
+    (count : Eq Nat (clCount (vnFront pc)) pc) (width : Eq Nat (siLength (seText (vnFront pc))) off)
+    (live : Holds (clLive (vnFront pc))) : Eq Nat (vnMap tail b ip) pc :=
+  let l := vnFront pc;
+  let r := vnRest tail pc;
+  let q := seAppend l r;
+  let end := width (fun (w : Nat) => Eq Nat (clEnd l b) (add b w)) (clWidth l b);
+  symm Nat ip (add b off) address (fun (p : Nat) => Eq Nat (vnMap tail b p) pc)
+    (symm SeImage (seAppend vnImage tail) q cut (fun (i : SeImage) => Eq Nat (seLookup b i (add b off)) pc)
+      (count (fun (k : Nat) => Eq Nat (seLookup b q (add b off)) k)
+        (end (fun (p : Nat) => Eq Nat (seLookup b q p) (clCount l)) (clLocate r l b live))))
+
+theorem vnToLoop (tail : SeImage) (b : Nat) (fits : VnFits b) :
+    Eq Nat (vnMap tail b (vnLoopIp b)) ib0e :=
+  vnTarget tail b (vnLoopIp b) ib3c ib0e (vnLoopBack b fits)
+    (refl SeImage (seAppend vnImage tail)) (refl Nat ib0e) (refl Nat ib3c) decide
+
+theorem vnToSame (tail : SeImage) (b : Nat) (fits : VnFits b) :
+    Eq Nat (vnMap tail b (swWord (add b ib98))) ib26 :=
+  vnTarget tail b (swWord (add b ib98)) ib98 ib26 (arWord (add b ib98) (vnCodeBound b fits ib98 decide))
+    (refl SeImage (seAppend vnImage tail)) (refl Nat ib26) (refl Nat ib98) decide
+
+theorem vnToMiss (tail : SeImage) (b : Nat) (fits : VnFits b) :
+    Eq Nat (vnMap tail b (swWord (add b ibd1))) ib33 :=
+  vnTarget tail b (swWord (add b ibd1)) ibd1 ib33 (arWord (add b ibd1) (vnCodeBound b fits ibd1 decide))
+    (refl SeImage (seAppend vnImage tail)) (refl Nat ib33) (refl Nat ibd1) decide
+
+theorem vnToHit (tail : SeImage) (b : Nat) (fits : VnFits b) :
+    Eq Nat (vnMap tail b (swWord (add b ibda))) ib36 :=
+  vnTarget tail b (swWord (add b ibda)) ibda ib36 (arWord (add b ibda) (vnCodeBound b fits ibda decide))
+    (refl SeImage (seAppend vnImage tail)) (refl Nat ib36) (refl Nat ibda) decide
+
+# Resolve the pair with the map of the whole image. Only the external
+# brFold targets are left as lookups in that map.
+theorem vnResolved (tail : SeImage) (b : Nat) (fits : VnFits b) :
+    Eq SiImage (seResolve (vnMap tail b) vnImage b) (vnExpected (vnLeft tail b) (vnRight tail b)) :=
+  let d := vnMap tail b;
+  let miss := d (swWord (add b ibd1));
+  let same := d (swWord (add b ib98));
+  let hit := d (swWord (add b ibda));
+  let loop := d (vnLoopIp b);
+  let laid := fun (w x y z entry : Nat) => Eq SiImage (seResolve d vnImage b)
+    (vnBlock (vnLeft tail b) (vnRight tail b) w x y z entry);
+  let call := vnToEntry tail b fits (laid miss same hit loop) (vnLayout b d);
+  let back := vnToLoop tail b fits (fun (k : Nat) => laid miss same hit k zero) call;
+  let yesCase := vnToHit tail b fits (fun (k : Nat) => laid miss same k ib0e zero) back;
+  let next := vnToSame tail b fits (fun (k : Nat) => laid miss k ib36 ib0e zero) yesCase;
+  vnToMiss tail b fits (fun (k : Nat) => laid k ib26 ib36 ib0e zero) next
+
+# A fetch strictly inside the pair cannot observe the appended code.
+theorem vnCount : Eq Nat (clCount vnImage) ib46 := refl Nat ib46
+
+theorem vnPlace (tail : SeImage) (b : Nat) (fits : VnFits b) :
+    VnCode (siCode (seLink b (seAppend vnImage tail))) (vnLeft tail b) (vnRight tail b) :=
+  let d := vnMap tail b;
+  let code := siCode (seLink b (seAppend vnImage tail));
+  fun (j : Nat) (h : Lt j ib46) =>
+    let inside := symm Nat (clCount vnImage) ib46 vnCount (Lt j) h;
+    vnResolved tail b fits (fun (i : SiImage) => Eq SxSite (code j) (siCode i j))
+      (vkSites tail d vnImage b j inside)
+
+theorem vnResident (m : SpMap) (b : Nat) (loaded : GbAt b vnText m) (fits : VnFits b) :
+    VnCode (siCode (vnLoaded m b)) (vnLeft seEnd b) (vnRight seEnd b) :=
+  let code := fun (i : SiImage) => VnCode (siCode i) (vnLeft seEnd b) (vnRight seEnd b);
+  symm SiImage (vnLoaded m b) (seLink b vnImage) (vnLoad m b loaded) code
+    (lcImageNil vnImage (fun (i : SeImage) => code (seLink b i)) (vnPlace seEnd b fits))

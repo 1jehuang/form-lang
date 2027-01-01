@@ -1,0 +1,74 @@
+import NameKeep
+
+# The frame address used by MOV comes from the actual RBP, which is
+# preserved even as RAX, RCX and the flags change on the way to a load.
+theorem vqLoad (chain : NList) (pc : Nat) (r u world : SpMap) (fp : Nat) (base : Eq Nat (r eight) fp)
+    (dst i x : Nat) (read : Eq Nat (vnHome fp u i) x) :
+    Eq SpConfig (blAtSite chain pc (upd r dst (vnHome (r eight) u i)) u world)
+      (blAtSite chain pc (upd r dst x) u world) :=
+  congr Nat SpConfig (fun (v : Nat) => blAtSite chain pc (upd r dst v) u world) (vnHome (r eight) u i) x
+    (symm Nat (r eight) fp base (fun (p : Nat) => Eq Nat (vnHome p u i) x) read)
+
+theorem vqSave (chain : NList) (pc : Nat) (r u world : SpMap) (fp : Nat) (base : Eq Nat (r eight) fp)
+    (i x : Nat) : Eq SpConfig (blAtSite chain pc r (vnPut (r eight) u i x) world)
+      (blAtSite chain pc r (vnPut fp u i x) world) :=
+  congr Nat SpConfig (fun (p : Nat) => blAtSite chain pc r (vnPut p u i x) world) (r eight) fp base
+
+def vqBoth (step : SpStep) (chain : NList) (fp sp saved : Nat) (m world : SpMap)
+    (a b pc n : Nat) (P : SpConfig -> Prop) : Prop :=
+  forall (r u : SpMap), Eq Nat (r eight) fp -> Eq Nat (r seven) sp -> VnAt fp saved m u a b ->
+    Eq Nat (vnHome fp u ib20) (vnByte m a) -> Eq Nat (vnHome fp u ib28) (vnByte m b) ->
+    BlAfter step P n (blAtSite chain pc r u world)
+
+# 14..19. Read the second pointer and its byte after the first spill.
+# Read the first spill back through the second one, even if a and b alias.
+theorem vqRead (code : SxCode) (left right : Nat) (sites : VnCode code left right)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (fp sp saved : Nat) (m world : SpMap)
+    (a b : Nat) (layout : VnLayout fp) (safeA : VnClear fp a) (safeB : VnClear fp b)
+    (n : Nat) (P : SpConfig -> Prop)
+    (tail : vqBoth (sxMachine code ip blPermit raw blQuiet env) chain fp sp saved m world a b ib14 n P) :
+    vqTail (sxMachine code ip blPermit raw blQuiet env) chain fp sp saved m world a b ib0e (add n six) P :=
+  fun (r u : SpMap) (base : Eq Nat (r eight) fp) (stack : Eq Nat (r seven) sp) (start : VnAt fp saved m u a b) =>
+    let step := sxMachine code ip blPermit raw blQuiet env;
+    let at := fun (pc : Nat) (t v : SpMap) => blAtSite chain pc t v world;
+    let edge := fun (pc : Nat) (t v : SpMap) => blPeek chain code pc t v world ip raw env;
+    let x := vnByte m a;
+    let y := vnByte m b;
+    let v := vnPut fp u ib20 x;
+    let w := vnPut fp v ib28 y;
+    let live := VnAt_live fp saved m u a b start;
+    let mid := vqSpill fp saved m u a b layout start ib20 x decide decide;
+    let next := VnAt_live fp saved m v a b mid;
+    let out := vqSpill fp saved m v a b layout mid ib28 y decide decide;
+    let readA := vqByte fp saved m u live a safeA;
+    let readB := vqByte fp saved m v next b safeB;
+    let spillA := brRead u (swSub fp ib20) x (vqBound fp saved m u live a readA);
+    let spillB := brRead v (swSub fp ib28) y (vqBound fp saved m v next b readB);
+    let both := vqHigh fp layout v ib28 y ib20 x decide decide spillA;
+    let r15 := upd r zero a;
+    let r16 := upd r15 zero x;
+    let r18 := upd r16 zero b;
+    let r19 := upd r18 zero y;
+    let c14 := at ib0e r u;
+    let c15 := at ib0f r15 u;
+    let c16 := at ib10 r16 u;
+    let c17 := at ib11 r16 v;
+    let c18 := at ib12 r18 v;
+    let c19 := at ib13 r19 v;
+    let c20 := at ib14 r19 w;
+    let e14 := edge ib0e r u vnT14 c15 (sites ib0e decide)
+      (vqLoad chain ib0f r u world fp base zero ib08 a (VnAt_first fp saved m u a b start));
+    let e15 := edge ib0f r15 u vnT15 c16 (sites ib0f decide)
+      (congr Nat SpConfig (fun (z : Nat) => at ib10 (upd r15 zero z) u) (vnByte u a) x readA);
+    let e16 := edge ib10 r16 u vnT16 c17 (sites ib10 decide) (vqSave chain ib11 r16 u world fp base ib20 x);
+    let e17 := edge ib11 r16 v vnT17 c18 (sites ib11 decide)
+      (vqLoad chain ib12 r16 v world fp base zero ib10 b (VnAt_second fp saved m v a b mid));
+    let e18 := edge ib12 r18 v vnT18 c19 (sites ib12 decide)
+      (congr Nat SpConfig (fun (z : Nat) => at ib13 (upd r18 zero z) v) (vnByte v b) y readB);
+    let e19 := edge ib13 r19 v vnT19 c20 (sites ib13 decide) (vqSave chain ib14 r19 v world fp base ib28 y);
+    blStep step P (add n five) c14 c15 e14
+      (blStep step P (add n four) c15 c16 e15
+      (blStep step P (add n three) c16 c17 e16
+      (blStep step P (add n two) c17 c18 e17
+      (blStep step P (add n one) c18 c19 e18
+      (blStep step P n c19 c20 e19 (tail r19 w base stack out both spillB))))))

@@ -21,6 +21,7 @@ CALLED_PIN = '2ea2865e44688fb342d9bfca7ec4d3cebe914e4ff20d5e64bcfdb71c0de0fd0d'
 DRAW_PIN = '3c735591c8ae16eb15b5031f18bdf93f2510cdef8e36fcc56e054b4e97be770f'
 FIRST_PIN = '36703b4867188b08ff52c2a2eb4fde65baae7752268b7aa85ec79f51a2eb7de1'
 DRAW_PAIR_PIN = 'e7fe8934230dd4f5903fc6389382b7e490b085342004a10d4260130df2a79e74'
+NAME_PIN = '6b2371fbeaf1ff0b22770c4487ea266eaeaa10f15060511444dacb9435d5b25b'
 WHOLE = {'Machine', 'Native', 'Equality', 'TsoLogic'}
 DECL = re.compile(rb'^(?:def|theorem) (\w+)\b', re.M)
 
@@ -91,7 +92,8 @@ def stage(work, entry, dest):
     reviewed = {'PairBoth': PIN, 'ClipFull': ENTRY_PIN, 'PaintAgreement': ARGUMENT_PIN,
                 'PaintDispatch': DISPATCH_PIN, 'CanvasLoaded': CANVAS_PIN,
                 'CanvasActive': ACTIVE_PIN, 'CanvasCalled': CALLED_PIN,
-                'DrawLoaded': DRAW_PIN, 'DrawFirst': FIRST_PIN, 'DrawResident': DRAW_PAIR_PIN}.get(entry)
+                'DrawLoaded': DRAW_PIN, 'DrawFirst': FIRST_PIN, 'DrawResident': DRAW_PAIR_PIN,
+                'NameLoaded': NAME_PIN}.get(entry)
     machine.require(reviewed is not None, 'unknown joined proof root')
     machine.require(_digest({name: files[name] for name in library}) == reviewed,
                     'joined machine projection differs from review')

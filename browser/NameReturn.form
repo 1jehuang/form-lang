@@ -1,0 +1,114 @@
+import NameRestore
+
+# The external RET stops at its own ordinal. An internal RET consumes
+# exactly one known continuation and resumes with the remaining chain.
+def vsEnd (chain : NList) (a u world : SpMap) : SpConfig :=
+  listRec (fun (l : NList) => SpConfig) (spconfig ib45 nil (spstate a u world) yes no)
+    (fun (next : Nat) (tail : NList) (unused : SpConfig) => blAtSite tail next a u world) chain
+
+def VsPost (chain : NList) (r m world : SpMap) (v : Nat) (c : SpConfig) : Prop :=
+  forall (Q : Prop), (forall (a u : SpMap), Eq SpConfig c (vsEnd chain a u world) ->
+    Eq Nat (a zero) v -> Eq Nat (a eight) (r eight) -> Eq Nat (a seven) (swAdd (r seven) eight) ->
+    BlBytes u -> VsFrame r m u -> Q) -> Q
+
+def viPop (a : SpMap) : SpMap := upd a seven (swAdd (a seven) eight)
+
+# At a nonempty chain sxResume must compare the physical word against
+# ip next. Rewrite that particular test inside the RET machine step.
+theorem viCheck (next : Nat) (tail : NList) (a u world ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (match : Eq Nat (srLoad u (a seven) eight) (ip next)) :
+    Eq SpConfig (blHead (cons next tail) ib45 a u world ip raw env vnT69)
+      (blAtSite tail next (viPop a) u world) :=
+  let saved := srLoad u (a seven) eight;
+  let good := spresult (spstate (viPop a) u world) ib20 saved no no no;
+  let bad := spresult (spstate a u world) ib20 zero no yes no;
+  let start := blAtSite (cons next tail) ib45 a u world;
+  let fetch := sxFetch (fun (i : Nat) => vnT69);
+  let run := fun (b : Bit) =>
+    let eval := fun (c : SpConfig) (tag : MeTag) (bytes : NList) => pick SpResult b good bad;
+    shFinal (spRun (spMachine fetch eval blQuiet env) one start);
+  congr Bit SpConfig run (beq (ip next) saved) yes
+    (beq_complete (ip next) saved (symm Nat saved (ip next) match))
+
+theorem viRet (chain : NList) (a u world ip : SpMap) (raw : SpEval) (env : SpEnv) (m : SpMap)
+    (word : Eq Nat (srLoad u (a seven) eight) (srLoad m (a seven) eight)) (link : VnLink chain ip (a seven) m) :
+    Eq SpConfig (blHead chain ib45 a u world ip raw env vnT69) (vsEnd chain (viPop a) u world) :=
+  let end := fun (l : NList) => vsEnd l (viPop a) u world;
+  let P := fun (l : NList) => VnLink l ip (a seven) m ->
+    Eq SpConfig (blHead l ib45 a u world ip raw env vnT69) (end l);
+  siListInd P (fun (h : Truth) => refl SpConfig (end nil))
+    (fun (next : Nat) (tail : NList) (ih : P tail) (h : Eq Nat (srLoad m (a seven) eight) (ip next)) =>
+      viCheck next tail a u world ip raw env
+        (trans Nat (srLoad u (a seven) eight) (srLoad m (a seven) eight) (ip next) word h)) chain link
+
+# Registers after the actual reload and LEAVE, normalized using the
+# saved word and the fact that popping brEq's PUSH restores entry RSP.
+def viLeave (r a : SpMap) (v : Nat) : SpMap := upd (upd (upd a zero v) seven (r seven)) eight (r eight)
+
+theorem viRun (code : SxCode) (left right : Nat) (sites : VnCode code left right)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VsEntry r m)
+    (link : VnLink chain ip (r seven) m) (v : Nat) (fit : Lt v swBase) (a u : SpMap)
+    (value : Eq Nat (a zero) v) (base : Eq Nat (a eight) (vsBp r))
+    (saved : Eq Nat (srLoad (viSpill r u v) (vsBp r) eight) (r eight))
+    (word : Eq Nat (srLoad (viSpill r u v) (r seven) eight) (srLoad m (r seven) eight))
+    (post : SpConfig -> Prop) (done : post (vsEnd chain (viPop (viLeave r a v)) (viSpill r u v) world)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) post four (blAtSite chain ib42 a u world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let edge := fun (pc : Nat) (b ram : SpMap) => blPeek chain code pc b ram world ip raw env;
+  let bp := vsBp r;
+  let ram := viSpill r u v;
+  let load := upd a zero v;
+  let leave := viLeave r a v;
+  let c0 := blAtSite chain ib42 a u world;
+  let at1 := fun (w : SpMap) => blAtSite chain ib43 a w world;
+  let at2 := fun (x : Nat) => blAtSite chain ib44 (upd a zero x) ram world;
+  let at3 := fun (sp fp : Nat) => blAtSite chain ib45 (upd (upd load seven sp) eight fp) ram world;
+  let c1 := at1 ram;
+  let c2 := at2 v;
+  let c3 := blAtSite chain ib45 leave ram world;
+  let end := vsEnd chain (viPop leave) ram world;
+  let spill := trans SpMap (vnPut (a eight) u ib18 (a zero)) (vnPut bp u ib18 (a zero)) ram
+    (congr Nat SpMap (fun (p : Nat) => vnPut p u ib18 (a zero)) (a eight) bp base)
+    (congr Nat SpMap (vnPut bp u ib18) (a zero) v value);
+  let reload := trans Nat (vnHome (a eight) ram ib18) (vnHome bp ram ib18) v
+    (congr Nat Nat (fun (p : Nat) => vnHome p ram ib18) (a eight) bp base) (brRead u (swSub bp ib18) v fit);
+  let restore := fun (p : Nat) => at3 (swAdd p eight) (srLoad ram p eight);
+  let pop := symm Nat (a eight) bp base (fun (p : Nat) => Eq SpConfig (restore p) c3)
+    (trans SpConfig (restore bp) (at3 (r seven) (srLoad ram bp eight)) c3
+      (congr Nat SpConfig (fun (p : Nat) => at3 p (srLoad ram bp eight)) (swAdd bp eight) (r seven) (viTop r m entry))
+      (congr Nat SpConfig (at3 (r seven)) (srLoad ram bp eight) (r eight) saved));
+  let e0 := edge ib42 a u vnT66 c1 (sites ib42 decide)
+    (congr SpMap SpConfig at1 (vnPut (a eight) u ib18 (a zero)) ram spill);
+  let e1 := edge ib43 a ram vnT67 c2 (sites ib43 decide)
+    (congr Nat SpConfig at2 (vnHome (a eight) ram ib18) v reload);
+  let e2 := edge ib44 load ram vnT68 c3 (sites ib44 decide) pop;
+  let e3 := edge ib45 leave ram vnT69 end (sites ib45 decide) (viRet chain leave ram world ip raw env m word link);
+  blStep step post three c0 c1 e0 (blStep step post two c1 c2 e1
+    (blStep step post one c2 c3 e2 (blStep step post zero c3 end e3 done)))
+
+theorem vsFinish (code : SxCode) (left right : Nat) (sites : VnCode code left right)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VsEntry r m)
+    (link : VnLink chain ip (r seven) m) (v : Nat) (fit : Lt v swBase) (z : SpConfig)
+    (prior : VnPost (cons ib42 chain) (vsRegs r) (vsMem r m (ip ib42)) world v z) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (VsPost chain r m world v) four z :=
+  let post := VsPost chain r m world v;
+  let goal := BlAfter (sxMachine code ip blPermit raw blQuiet env) post four;
+  let ret := ip ib42;
+  let before := vsMem r m ret;
+  let fp := vnBase (vsRegs r);
+  prior (goal z) (fun (a u : SpMap) (same : Eq SpConfig z (blAtSite chain ib42 a u world))
+      (value : Eq Nat (a zero) v) (base : Eq Nat (a eight) (vsBp r)) (sp : Eq Nat (a seven) (swAdd (vsTop r) eight))
+      (live : VnLive fp (vsBp r) before u) =>
+    let frame := VnLive_frame fp (vsBp r) before u live;
+    let bytes := blByteStore u (VnLive_bytes fp (vsBp r) before u live) (swSub (vsBp r) ib18) eight v;
+    let ram := viSpill r u v;
+    let out := viPop (viLeave r a v);
+    let end := vsEnd chain out ram world;
+    symm SpConfig z (blAtSite chain ib42 a u world) same goal
+      (viRun code left right sites ip raw env chain r m world entry link v fit a u value base
+        (viRbp r m entry ret u frame v) (viLink r m entry ret u frame v) post
+        (fun (Q : Prop) (give : forall (b w : SpMap), Eq SpConfig end (vsEnd chain b w world) ->
+            Eq Nat (b zero) v -> Eq Nat (b eight) (r eight) -> Eq Nat (b seven) (swAdd (r seven) eight) ->
+            BlBytes w -> VsFrame r m w -> Q) =>
+          give out ram (refl SpConfig end) (refl Nat v) (refl Nat (r eight)) (refl Nat (swAdd (r seven) eight))
+            bytes (viFrame r m entry ret u frame v))))

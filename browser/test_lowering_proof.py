@@ -65,6 +65,9 @@ class LoweringProofTest(unittest.TestCase):
                 lowering_proof._paint_image(self.proofs, self.procs)
                 lowering_proof._canvas_images(self.proofs, self.procs)
                 lowering_proof._linked(self.proofs, entry, ('paintCalledCanvas',))
+            elif entry == 'NameLoaded':
+                profile = lowering_proof._stage(self.proofs, source, pin)
+                lowering_proof._names(self.proofs, source, profile, self.procs)
             elif entry == 'DrawResident':
                 lowering_proof._stage(self.proofs, source, pin)
                 lowering_proof._paint_image(self.proofs, self.procs)
@@ -237,10 +240,10 @@ class LoweringProofTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'declaration ptLayout failed type checking'):
                     lowering_proof._paint(self.proofs, self.source, profile, wrong)
 
-    def paint_variant(self, label, proc, prefix, old, new, before, after):
+    def paint_variant(self, label, proc, prefix, old, new, before, after, *, module=b'Paint'):
         source = self.work / label
         shutil.copytree(self.source, source)
-        path = source / 'Paint.form'
+        path = source / (module.decode('ascii') + '.form')
         text = path.read_bytes()
         body, = re.findall(rb'(?ms)^proc ' + proc + rb' .*?^end\n', text)
         self.assertEqual(body.count(old), 1)
@@ -248,7 +251,7 @@ class LoweringProofTest(unittest.TestCase):
         profile = (source / 'Profile.form').read_bytes()
         row, = [line for line in profile.splitlines() if line.startswith(prefix)]
         self.assertEqual(row.count(before), 1)
-        pin = self.repin(source, profile.replace(row, row.replace(before, after)), b'Paint')
+        pin = self.repin(source, profile.replace(row, row.replace(before, after)), module)
         return source, lowering_proof._stage(self.proofs, source, pin)
 
     def test_canvas_projection_and_interval(self):
@@ -386,6 +389,66 @@ class LoweringProofTest(unittest.TestCase):
     def test_draw_return_register(self):
         self.check_changed_term('DrawEmpty', 'riEmpty', 'rax : Eq Nat (riResult r m zero) zero',
                                 'rax : Eq Nat (riResult r m zero) one', entry='DrawFirst')
+
+    def test_name_projection_and_interval(self):
+        lowering_proof._stage(self.proofs, self.source, self.pin)
+        lowering_proof._name_image(self.proofs, self.procs)
+        self.check_projection('NameLoaded', 'NAME_PIN')
+        with self.assertRaisesRegex(ValueError, 'contiguous brCompare'):
+            lowering_proof._name_image(self.proofs, [p for p in self.procs if p.name != 'brEq'])
+
+    def test_name_operands(self):
+        profile = lowering_proof._stage(self.proofs, self.source, self.pin)
+        rows = lowering_proof._paint_rows(self.source, profile)
+        # The standalone machine proof still accepts a coherent quote. The
+        # loaded theorem must reject a different guard, byte, jump or CALL.
+        cases = (('brCompare', 9, 169, 178), ('brCompare', 17, 0xf0, 0xf8),
+                 ('brCompare', 23, 0x37, 0x39), ('brCompare', 29, 0xffffff42, 0xffffff43),
+                 ('brCompare', 47, 1, 2), ('brCompare', 50, 0xffffff6b, 0xffffff6f),
+                 ('brEq', 7, 0, 1), ('brEq', 8, 0xfffffef9, 0xfffffefa))
+        for proc, j, old, new in cases:
+            with self.subTest(proc=proc, site=j):
+                wrong = self.changed_operand(proc, j, old, new)
+                image = lowering_proof._name_image(self.proofs, wrong)
+                machine.verify(image)
+                with self.assertRaisesRegex(ValueError, 'declaration vnLayout failed type checking'):
+                    lowering_proof._projected(self.proofs, 'CompareNames', 'NameLoaded', rows, image[1])
+
+    def test_name_matching_wrong_source(self):
+        cases = (
+            ('vnsCalled', b'brEq', b'flow brEq ', b'call brCompare a b 0', b'call brCompare a b 1',
+             b'(n 0x0)', b'(n 0x1)'),
+            ('vnsCalled', b'brEq', b'flow brEq ', b'return ok', b'return 0',
+             b' ret', b' (fun(v0:V)=> ret (n 0x0))'),
+            ('vnsCycle', b'brCompare', b'cut brCompare next ', b'x = load8 a', b'x = load16 a',
+             b'read8 x1', b'read16 x1'),
+            ('vnsCycle', b'brCompare', b'cut brCompare same ', b'b = b + 1', b'b = b + 2',
+             b'plus x2 (n 0x1)', b'plus x2 (n 0x2)'))
+        for i, (goal, *changes) in enumerate(cases):
+            with self.subTest(case=i):
+                source, approved = self.paint_variant('names' + str(i), *changes, module=b'Core')
+                rows = lowering_proof._paint_rows(source, approved)
+                lowering_proof._replay(self.proofs, 'Control', 'PaintInvoke', rows, ('tqPrefix',))
+                with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
+                    lowering_proof._names(self.proofs, source, approved, self.procs)
+
+    def test_name_original_byte(self):
+        self.check_changed_term('NameInvoke', 'vmRead', '(vnByte (vsMem r m ret) p) (vnByte m p)',
+                                '(vnByte (vsMem r m ret) p) (vnByte m (vnNext p))', entry='NameLoaded')
+
+    def test_name_outer_return(self):
+        self.check_changed_term('NameReturn', 'viRet', 'spconfig ib45 nil', 'spconfig ib44 nil', entry='NameLoaded')
+
+    def test_name_push_link(self):
+        self.check_changed_term('NameInvoke', 'vsCall', 'let end := blAtSite (cons ib42 chain)',
+                                'let end := blAtSite (cons ib41 chain)', entry='NameLoaded')
+
+    def test_name_loop_duration(self):
+        self.check_changed_term('NameScan', 'vnLoop', '=> add n ib17', '=> add n ib18', entry='NameLoaded')
+
+    def test_name_whole_duration(self):
+        self.check_changed_term('NamePair', 'vsRun', ':= add (add four n) ib09', ':= add (add four n) ib08',
+                                entry='NameLoaded')
 
     def test_paint_matching_wrong_source(self):
         # Each reapproved program still matches its own flow, but must no

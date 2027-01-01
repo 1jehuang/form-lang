@@ -1,0 +1,229 @@
+import NameFrame
+
+# The comparison receives two machine words and a zero mode. No string
+# need be readable to save the frame or to take either null exit.
+def vnBase (r : SpMap) : Nat := swSub (r seven) eight
+def vnSp (r : SpMap) : Nat := swSub (vnBase r) ib30
+
+structure VnEntry (r m : SpMap) : Prop where
+  first : Lt (r four) swBase;
+  second : Lt (r three) swBase;
+  rbp : Lt (r eight) swBase;
+  rsp : Lt (r seven) swBase;
+  room : Le ib38 (r seven);
+  mode : Eq Nat (r two) zero;
+  bytes : BlBytes m
+
+theorem vlRoom (r m : SpMap) (entry : VnEntry r m) : Le eight (r seven) :=
+  le_trans eight ib38 (r seven) decide (VnEntry_room r m entry)
+
+theorem vnStackLayout (r m : SpMap) (entry : VnEntry r m) : VnLayout (vnBase r) :=
+  let fp := vnBase r;
+  let fit := VnEntry_rsp r m entry;
+  @and_intro (Le ib30 fp) (Lt (add fp eight) swBase)
+    (sgLower (r seven) eight ib30 (VnEntry_room r m entry) fit)
+    (symm Nat (add fp eight) (r seven) (sgRestore (r seven) eight (vlRoom r m entry) fit)
+      (fun (a : Nat) => Lt a swBase) fit)
+
+theorem vlApart (r m : SpMap) (entry : VnEntry r m) (i j : Nat) (gap : Le (add i eight) j) (hi : Le j ib28) :
+    BlApart (swSub (vnBase r) i) (swSub (vnBase r) j) :=
+  let fp := vnBase r;
+  let room := @and_left (Le ib30 fp) (Lt (add fp eight) swBase) (vnStackLayout r m entry);
+  sgApart fp i j (le_trans j ib30 fp (le_trans j ib28 ib30 hi decide) room)
+    (sgBound (r seven) eight (VnEntry_rsp r m entry)) gap
+
+def vlM1 (r m : SpMap) : SpMap := srStore m (vnBase r) eight (r eight)
+def vlM4 (r m : SpMap) : SpMap := vnPut (vnBase r) (vlM1 r m) ib08 (r four)
+def vlM5 (r m : SpMap) : SpMap := vnPut (vnBase r) (vlM4 r m) ib10 (r three)
+def vlRam (r m : SpMap) : SpMap := vnPut (vnBase r) (vlM5 r m) ib18 (r two)
+
+theorem vlPush (r m : SpMap) (entry : VnEntry r m) : VnLive (vnBase r) (r eight) m (vlM1 r m) :=
+  let fp := vnBase r;
+  let fit := sgBound (r seven) eight (VnEntry_rsp r m entry);
+  VnLive_mk fp (r eight) m (vlM1 r m) (blByteStore m (VnEntry_bytes r m entry) fp eight (r eight))
+    (brRead m fp (r eight) (VnEntry_rbp r m entry))
+    (fun (q : Nat) (miss : VnOutside fp q) => srStore_outside m q eight fp (r eight)
+      (sgZero fp fit (fun (a : Nat) => SrOutside q a eight) (miss zero decide)))
+
+theorem vlStore (r m : SpMap) (entry : VnEntry r m) (u : SpMap) (live : VnLive (vnBase r) (r eight) m u)
+    (i x : Nat) (lo : Le eight i) (hi : Le i ib28) : VnLive (vnBase r) (r eight) m (vnPut (vnBase r) u i x) :=
+  let fp := vnBase r;
+  let saved := r eight;
+  let a := swSub fp i;
+  let fit := sgBound (r seven) eight (VnEntry_rsp r m entry);
+  let safe := sgZero fp fit (fun (p : Nat) => BlApart p a) (vlApart r m entry zero i lo hi);
+  VnLive_mk fp saved m (vnPut fp u i x) (blByteStore u (VnLive_bytes fp saved m u live) a eight x)
+    (blMiss u fp a x saved safe (VnLive_rbp fp saved m u live))
+    (fun (q : Nat) (miss : VnOutside fp q) => trans Nat (vnPut fp u i x q) (u q) (m q)
+      (srStore_outside u q eight a x (miss i hi)) (VnLive_frame fp saved m u live q miss))
+
+# Spills at sites 3..5 preserve the PUSH and all earlier argument words.
+theorem vlInit (r m : SpMap) (entry : VnEntry r m) : VnAt (vnBase r) (r eight) m (vlRam r m) (r four) (r three) :=
+  let fp := vnBase r;
+  let a := r four;
+  let b := r three;
+  let t := r two;
+  let m1 := vlM1 r m;
+  let m4 := vlM4 r m;
+  let m5 := vlM5 r m;
+  let x := swSub fp ib08;
+  let y := swSub fp ib10;
+  let z := swSub fp ib18;
+  let apart := vlApart r m entry;
+  let store := vlStore r m entry;
+  let s4 := store m1 (vlPush r m entry) ib08 a decide decide;
+  let s5 := store m4 s4 ib10 b decide decide;
+  let a5 := blMiss m4 x y b a (apart ib08 ib10 decide decide) (brRead m1 x a (VnEntry_first r m entry));
+  let mode := VnEntry_mode r m entry;
+  let bound := symm Nat t zero mode (fun (n : Nat) => Lt n swBase) (pow2_pos swWidth);
+  VnAt_mk fp (r eight) m (vlRam r m) a b (store m5 s5 ib18 t decide decide)
+    (blMiss m5 x z t a (apart ib08 ib18 decide decide) a5)
+    (blMiss m5 y z t b (apart ib10 ib18 decide decide) (brRead m4 y b (VnEntry_second r m entry)))
+    (trans Nat (vnHome fp (vlRam r m) ib18) t zero (brRead m5 z t bound) mode)
+
+# Validate the first six real instructions once, then pass the resulting
+# configuration to either guard without fixing a final postcondition.
+def vlStack (r : SpMap) : SpMap :=
+  upd (upd (upd r seven (vnBase r)) eight (vnBase r)) seven (vnSp r)
+
+theorem vlEnter (code : SxCode) (left right : Nat) (sites : VnCode code left right)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (n : Nat) (post : SpConfig -> Prop)
+    (tail : BlAfter (sxMachine code ip blPermit raw blQuiet env) post n
+      (blAtSite chain ib06 (vlStack r) (vlRam r m) world)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) post (add n six) (blAtSite chain zero r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let m1 := vlM1 r m;
+  let r1 := upd r seven (vnBase r);
+  let r2 := upd r1 eight (vnBase r);
+  let r3 := vlStack r;
+  let c0 := at ib00 r m;
+  let c1 := at ib01 r1 m1;
+  let c2 := at ib02 r2 m1;
+  let c3 := at ib03 r3 m1;
+  let c4 := at ib04 r3 (vlM4 r m);
+  let c5 := at ib05 r3 (vlM5 r m);
+  let c6 := at ib06 r3 (vlRam r m);
+  let e0 := edge ib00 r m vnT0 c1 (sites ib00 decide) (refl SpConfig c1);
+  let e1 := edge ib01 r1 m1 vnT1 c2 (sites ib01 decide) (refl SpConfig c2);
+  let e2 := edge ib02 r2 m1 vnT2 c3 (sites ib02 decide) (refl SpConfig c3);
+  let e3 := edge ib03 r3 m1 vnT3 c4 (sites ib03 decide) (refl SpConfig c4);
+  let e4 := edge ib04 r3 (vlM4 r m) vnT4 c5 (sites ib04 decide) (refl SpConfig c5);
+  let e5 := edge ib05 r3 (vlM5 r m) vnT5 c6 (sites ib05 decide) (refl SpConfig c6);
+  blStep step post (add n five) c0 c1 e0 (blStep step post (add n four) c1 c2 e1
+    (blStep step post (add n three) c2 c3 e2 (blStep step post (add n two) c3 c4 e3
+    (blStep step post (succ n) c4 c5 e4 (blStep step post n c5 c6 e5 tail)))))
+
+# Both guards reload the saved argument, install a literal zero, CMP,
+# then JE to 51. Relate the actual ZF test to the parameter equality.
+def vlTest (r : SpMap) (x : Nat) : SpMap := sxFlags (upd (upd r zero x) one zero)
+def vlR10 (r : SpMap) : SpMap := vlTest (vlStack r) (r four)
+def vlR14 (r : SpMap) : SpMap := vlTest (vlR10 r) (r three)
+
+theorem vlGuard (code : SxCode) (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r u world : SpMap)
+    (pc i : Nat) (load jump : NList) (s0 : Eq SxSite (code pc) (sxOrd so_k i ib30 load))
+    (s1 : Eq SxSite (code (succ pc)) vnT7) (s2 : Eq SxSite (code (add pc two)) vnT8)
+    (s3 : Eq SxSite (code (add pc three)) (sxOrd so_I ib33 ib30 jump))
+    (x : Nat) (home : Eq Nat (vnHome (r eight) u i) x) (b : Bit) (test : Eq Bit (beq x zero) b)
+    (n : Nat) (post : SpConfig -> Prop)
+    (tail : BlAfter (sxMachine code ip blPermit raw blQuiet env) post n
+      (blAtSite chain (pick Nat b ib33 (add pc four)) (vlTest r x) u world)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) post (add n four) (blAtSite chain pc r u world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (p : Nat) (a : SpMap) => blAtSite chain p a u world;
+  let edge := fun (p : Nat) (a : SpMap) => blPeek chain code p a u world ip raw env;
+  let r1 := upd r zero x;
+  let r2 := upd r1 one zero;
+  let r3 := vlTest r x;
+  let c0 := at pc r;
+  let c1 := at (succ pc) r1;
+  let c2 := at (add pc two) r2;
+  let c3 := at (add pc three) r3;
+  let after := fun (t : Bit) => at (pick Nat t ib33 (add pc four)) r3;
+  let e0 := edge pc r (sxOrd so_k i ib30 load) c1 s0
+    (congr Nat SpConfig (fun (v : Nat) => at (succ pc) (upd r zero v)) (vnHome (r eight) u i) x home);
+  let e1 := edge (succ pc) r1 vnT7 c2 s1 (refl SpConfig c2);
+  let e2 := edge (add pc two) r2 vnT8 c3 s2 (refl SpConfig c3);
+  let flag := fun (t : Bit) => beq (pick Nat t one zero) one;
+  let taken := trans Bit (flag (beq x zero)) (beq x zero) b
+    (bitInd (fun (t : Bit) => Eq Bit (flag t) t) (refl Bit yes) (refl Bit no) (beq x zero)) test;
+  let e3 := edge (add pc three) r3 (sxOrd so_I ib33 ib30 jump) (after b) s3
+    (congr Bit SpConfig after (flag (beq x zero)) b taken);
+  blStep step post (add n three) c0 c1 e0 (blStep step post (add n two) c1 c2 e1
+    (blStep step post (succ n) c2 c3 e2 (blStep step post n c3 (after b) e3 tail)))
+
+theorem vlNonzero (x : Nat) (h : Not (Eq Nat x zero)) : Eq Bit (beq x zero) no :=
+  bit_cases (beq x zero) (Eq Bit (beq x zero) no)
+    (fun (e : Holds (beq x zero)) => h (beq_sound x zero e) (Eq Bit (beq x zero) no))
+    (fun (e : Eq Bit (beq x zero) no) => e)
+
+theorem vlFirst (code : SxCode) (left right : Nat) (sites : VnCode code left right)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VnEntry r m)
+    (b : Bit) (test : Eq Bit (beq (r four) zero) b) (n : Nat) (post : SpConfig -> Prop)
+    (tail : BlAfter (sxMachine code ip blPermit raw blQuiet env) post n
+      (blAtSite chain (pick Nat b ib33 ib0a) (vlR10 r) (vlRam r m) world)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) post (add n ib0a) (blAtSite chain zero r m world) :=
+  let u := vlRam r m;
+  let home := VnAt_first (vnBase r) (r eight) m u (r four) (r three) (vlInit r m entry);
+  vlEnter code left right sites ip raw env chain r m world (add n four) post
+    (vlGuard code ip raw env chain (vlStack r) u world ib06 ib08 (siBytes vnT6) (siBytes (vnT9 ib33))
+      (sites ib06 decide) (sites ib07 decide) (sites ib08 decide) (sites ib09 decide) (r four) home b test n post tail)
+
+theorem vlSecond (code : SxCode) (left right : Nat) (sites : VnCode code left right)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VnEntry r m)
+    (first : Not (Eq Nat (r four) zero)) (b : Bit) (test : Eq Bit (beq (r three) zero) b) (post : SpConfig -> Prop)
+    (done : post (blAtSite chain (pick Nat b ib33 ib0e) (vlR14 r) (vlRam r m) world)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) post ib0e (blAtSite chain zero r m world) :=
+  let u := vlRam r m;
+  let home := VnAt_second (vnBase r) (r eight) m u (r four) (r three) (vlInit r m entry);
+  vlFirst code left right sites ip raw env chain r m world entry no (vlNonzero (r four) first) four post
+    (vlGuard code ip raw env chain (vlR10 r) u world ib0a ib10 (siBytes vnT10) (siBytes (vnT13 ib33))
+      (sites ib0a decide) (sites ib0b decide) (sites ib0c decide) (sites ib0d decide) (r three) home b test zero post done)
+
+# The open path starts the scan at 14. A null pointer instead hands the
+# same saved frame to the zero epilogue, before any byte dereference.
+def VnReady (chain : NList) (r m world : SpMap) (z : SpConfig) : Prop :=
+  forall (Q : Prop), (forall (a u : SpMap), Eq SpConfig z (blAtSite chain ib0e a u world) ->
+    Eq Nat (a eight) (vnBase r) -> Eq Nat (a seven) (vnSp r) ->
+    VnAt (vnBase r) (r eight) m u (r four) (r three) -> Q) -> Q
+
+theorem vnStart (code : SxCode) (left right : Nat) (sites : VnCode code left right)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VnEntry r m)
+    (first : Not (Eq Nat (r four) zero)) (second : Not (Eq Nat (r three) zero)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (VnReady chain r m world) ib0e (blAtSite chain zero r m world) :=
+  let z := blAtSite chain ib0e (vlR14 r) (vlRam r m) world;
+  vlSecond code left right sites ip raw env chain r m world entry first no (vlNonzero (r three) second)
+    (VnReady chain r m world)
+    (fun (Q : Prop) (give : forall (a u : SpMap), Eq SpConfig z (blAtSite chain ib0e a u world) ->
+        Eq Nat (a eight) (vnBase r) -> Eq Nat (a seven) (vnSp r) ->
+        VnAt (vnBase r) (r eight) m u (r four) (r three) -> Q) =>
+      give (vlR14 r) (vlRam r m) (refl SpConfig z) (refl Nat (vnBase r)) (refl Nat (vnSp r)) (vlInit r m entry))
+
+theorem vlNull (chain : NList) (r m world : SpMap) (entry : VnEntry r m) (a : SpMap)
+    (fp : Eq Nat (a eight) (vnBase r)) (sp : Eq Nat (a seven) (vnSp r)) :
+    VnEnd chain (vnBase r) (vnSp r) (r eight) m world ib33 (blAtSite chain ib33 a (vlRam r m) world) :=
+  let z := blAtSite chain ib33 a (vlRam r m) world;
+  fun (Q : Prop) (give : forall (v u : SpMap), Eq SpConfig z (blAtSite chain ib33 v u world) ->
+      Eq Nat (v eight) (vnBase r) -> Eq Nat (v seven) (vnSp r) -> VnLive (vnBase r) (r eight) m u -> Q) =>
+    give a (vlRam r m) (refl SpConfig z) fp sp
+      (VnAt_live (vnBase r) (r eight) m (vlRam r m) (r four) (r three) (vlInit r m entry))
+
+theorem vnFirstNull (code : SxCode) (left right : Nat) (sites : VnCode code left right)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VnEntry r m)
+    (first : Eq Nat (r four) zero) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (VnEnd chain (vnBase r) (vnSp r) (r eight) m world ib33)
+      ib0a (blAtSite chain zero r m world) :=
+  vlFirst code left right sites ip raw env chain r m world entry yes (beq_complete (r four) zero first) zero
+    (VnEnd chain (vnBase r) (vnSp r) (r eight) m world ib33)
+    (vlNull chain r m world entry (vlR10 r) (refl Nat (vnBase r)) (refl Nat (vnSp r)))
+
+theorem vnSecondNull (code : SxCode) (left right : Nat) (sites : VnCode code left right)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VnEntry r m)
+    (first : Not (Eq Nat (r four) zero)) (second : Eq Nat (r three) zero) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (VnEnd chain (vnBase r) (vnSp r) (r eight) m world ib33)
+      ib0e (blAtSite chain zero r m world) :=
+  vlSecond code left right sites ip raw env chain r m world entry first yes (beq_complete (r three) zero second)
+    (VnEnd chain (vnBase r) (vnSp r) (r eight) m world ib33)
+    (vlNull chain r m world entry (vlR14 r) (refl Nat (vnBase r)) (refl Nat (vnSp r)))
