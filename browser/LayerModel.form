@@ -70,6 +70,17 @@ theorem canvasRGB (V : Type1) (n : RenderWord -> V) (plus sat : V -> V -> V)
       hit ok (fun (h : match html) (color : ok) => color) (fun (b : match body) (color : ok) => color))
     (fun (p i value : V) (live : FNot (FEq V i z)) (skip : FNot (good p)) (tail : valid value) => tail)
 
+theorem canvasInk (V : Type1) (n : RenderWord -> V) (plus sat : V -> V -> V)
+    (lt : V -> V -> Prop) (load equal : V -> V -> V) (html body doc c : V)
+    (scan : CanvasResult V n plus sat lt load equal html body doc c) : InkSource V n load c :=
+  let live := fun (k : V) => FNot (FEq V k (n rZero));
+  let good := CanvasEligible V n lt load equal html body;
+  fun (P : V -> Prop) (white : P (n rRGB)) (field : forall (a : V), P (load a (n rNodeFill))) =>
+    scan (fun (p k value : V) => P value)
+      (fun (p k : V) (end : FEq V k (n rZero)) => white)
+      (fun (p k : V) (more : live k) (hit : good p) => field p)
+      (fun (p k value : V) (more : live k) (miss : FNot (good p)) (tail : P value) => tail)
+
 def drawInk (V : Type1) (n : RenderWord -> V) (load : V -> V -> V) (p : V) : V :=
   load (load p (n rDrawNode)) (n rNodeFill)
 
@@ -101,11 +112,11 @@ theorem colorsAt (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
     (band : V -> V -> V) (doc paper : V) (mem clear out : M)
     (arith : FillArithmetic V n plus sat mul lt) (ready : PaintReady V n plus sat lt load band doc)
-    (rgb : FLe V lt paper (n rRGB))
+    (rgb : FLe V lt paper (n rRGB)) (paperInk : InkSource V n load paper)
     (screen : FillScreen V M n plus sat mul lt load put doc paper mem clear)
     (list : PaintDraws V M n plus sat mul lt load put doc clear out)
     (read : V -> M -> V) (i j : V) (point : FPoint V M n plus sat mul lt load put read doc i j)
-    (store : forall (c : V), FLe V lt c (n rRGB) -> FColor V M put read (fillAddress V n plus sat mul load doc i j) c) :
+    (store : Palette V M n lt load put read (fillAddress V n plus sat mul load doc i j)) :
     LayerPixel V n plus sat lt load doc i j paper (read (fillAddress V n plus sat mul load doc i j) out) :=
   let z := n rZero;
   let next := fun (p : V) => plus p (n rDrawBytes);
@@ -121,10 +132,12 @@ theorem colorsAt (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V
   let step := fun (p k : V) (s t : M) (here : RecordAt V z next prev first count p k)
       (live : FNot (FEq V k z)) (show : visible p) (trace : draw p s t) =>
     let color := solidRGB V n lt load band p (ready p k here live show);
+    let nodeInk := fun (P : V -> Prop) (white : P (n rRGB)) (field : forall (a : V), P (load a (n rNodeFill))) =>
+      field (load p (n rDrawNode));
     pointClipped V M n plus sat mul lt load put read doc i j arith point
       (load p (n rDrawX)) (load p (n rDrawY)) (load p (n rDrawW)) (load p (n rDrawH))
-      (ink p) s t (store (ink p) color) trace;
+      (ink p) s t (store (ink p) nodeInk color) trace;
   let base := pointScreen V M n plus sat mul lt load put read doc i j arith point paper mem clear
-    (store paper rgb) screen;
+    (store paper paperInk rgb) screen;
   base (fun (c : V) => LayerPixel V n plus sat lt load doc i j c (see out))
     (layerColors V M z next prev visible inside ink draw see first count clear out step list)

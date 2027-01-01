@@ -1,9 +1,9 @@
 import RenderModel
 import SurfaceModel
 import PublishSpec
+import PixelMemory
+import PixelRam
 import PublishLayout
-import AccessOps
-import AccessRound
 
 # The production replay reflects rfPublish itself in the surrounding v2 root.
 # PublishLayout contains only site data, quoted from the same assembly and
@@ -644,18 +644,11 @@ theorem publishLowered (b : Nat) (raw : SpEval) (env : SpEnv) (r m world : SpMap
     (BlRun (blMachine b i raw env) p (blSource r m p) ib22 (blAt zero r m world));
   symm SeImage (bmRead ib22 m b) blImage (read m b loaded) P (blLinkedRun b raw env r m world p)
 
-# The same two-store function used in the painter's PublishedView proof,
-# instantiated with modeled words and byte memory. Like Av, BlRam has a
-# phantom argument to inhabit Type1. There is no assumption on the result.
-def BlRam : Type1 := Type -> SpMap
-def blSnapshot (m : SpMap) (a offset : Av) : Av :=
-  av (srLoad m (swAdd (avN a) (avN offset)) eight)
-def blStore (size : Nat) (a x : Av) (s : BlRam) : BlRam :=
-  fun (X : Type) => srStore (s X) (avN a) size (avN x)
-
+# Instantiate the exact memory transition from PublishedView with the
+# same SystemRam store and snapshot operators proved in PixelRam.
 def blPublished (r m : SpMap) : SpMap :=
-  published Av BlRam avLit (avOp swAdd) (avOp swMul) (blSnapshot m)
-    (blStore four) (blStore eight) (av (r four)) (av (r three)) (fun (X : Type) => m) Nat
+  published Av PxMem avLit (avOp swAdd) (avOp swMul) (pxSnapshot m)
+    (pxStore four) (pxStore eight) (av (r four)) (av (r three)) (pxMem m) Nat
 
 theorem blEffect (r m : SpMap) (p : Nat) :
     Eq BlOut (blSource r m p) (blOut yes no one (blPublished r m p)) :=
@@ -668,3 +661,63 @@ theorem publishEffect (b : Nat) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
   blEffect r m p (fun (out : BlOut) => BlInputs r m p
     (BlRun (blMachine b (bmRead ib22 m b) raw env) p out ib22 (blAt zero r m world)))
     (publishLowered b raw env r m world p loaded)
+
+# Recover the byte in the actual final configuration. The equality of
+# BlOut is not an assumption that the underlying memories are equal.
+def blOutRec : forall (C : BlOut -> Type),
+    (forall (done bad : Bit) (value byte : Nat), C (blOut done bad value byte)) ->
+    forall (out : BlOut), C out := %rec
+
+def blByte : BlOut -> Nat := blOutRec (fun (o : BlOut) => Nat)
+  (fun (done bad : Bit) (value byte : Nat) => byte)
+
+theorem blByteAt (p : Nat) : forall (c : SpConfig), Eq Nat (gdRam c p) (blByte (blSee p c)) :=
+  let at := fun (c : SpConfig) => Eq Nat (gdRam c p) (blByte (blSee p c));
+  sxConfigInd at (fun (pc : Nat) (stack : NList) (s : SpState) (done bad : Bit) =>
+    szspstateInd (fun (t : SpState) => at (spconfig pc stack t done bad))
+      (fun (r m w : SpMap) => eq_refl (m p)) s)
+
+# A complete four-byte pixel, not just its first byte, must miss both
+# published spans. The two steps use the exact frame laws in ViewColors.
+theorem blKeep (r m : SpMap) (p : Nat)
+    (pointer : WideApart Av avLit (avOp swAdd) pxLt (av (blXaf r m)) (av p))
+    (count : FDisjoint Av avLit (avOp swAdd) pxLt (av (blXab r m)) (av p)) :
+    Eq Nat (pxRead p (blPublished r m)) (pxRead p m) :=
+  let slot := av (blXaf r m);
+  let data := av (blXpixels r m);
+  let mid := pxStore eight slot data (pxMem m);
+  let word := pxPointFrame (av p) (av (blXab r m)) (av (blXcount r m)) mid count;
+  let wide := pxWideFrame (av p) slot data (pxMem m) pointer;
+  let P := fun (v : Av) => Eq Nat (pxRead p (blPublished r m)) (avN v);
+  wide P (word P (eq_refl (pxRead p (blPublished r m))))
+
+def blExit (b : Nat) (raw : SpEval) (env : SpEnv) (r m world : SpMap) : SpConfig :=
+  shFinal (spRun (blMachine b (bmRead ib22 m b) raw env) ib22 (blAt zero r m world))
+
+# Keep the reconstruction independent of the size of the producing run.
+theorem blObservedPixel (final : SpConfig) (spec : SpMap) (p : Nat)
+    (each : forall (j : Nat), Lt j four ->
+      Eq BlOut (blSee (add p j) final) (blOut yes no one (spec (add p j)))) :
+    Eq Nat (srLoad (gdRam final) p four) (srLoad spec p four) :=
+  bdLocal (gdRam final) spec p four (fun (j : Nat) (live : Lt j four) =>
+    let a := add p j;
+    trans Nat (gdRam final a) (blByte (blSee a final)) (spec a) (blByteAt a final)
+      (congr BlOut Nat blByte (blSee a final) (blOut yes no one (spec a)) (each j live)))
+
+# Reassemble the four observed bytes after the loaded steps. Disjointness
+# from the private stack is required for each address, not only the base.
+theorem publishPixel (b : Nat) (raw : SpEval) (env : SpEnv) (r m world : SpMap) (p : Nat)
+    (loaded : GbAt b text_rfPublish_0 m)
+    (sf : Lt (r four) swBase) (sd : Lt (r three) swBase) (words : forall (a : Nat), Lt (srLoad m a eight) swBase)
+    (stack : BlFrame r) (outside : forall (j : Nat), Lt j four -> BlOutside r (add p j))
+    (dw : BlData r (swAdd (r three) ib48)) (dh : BlData r (swAdd (r three) ib50))
+    (dp : BlData r (swAdd (r three) ib90)) (dr : BlData r (swAdd (r four) ib08)) (dst : BlReturn r)
+    (pointer : WideApart Av avLit (avOp swAdd) pxLt (av (blXaf r m)) (av p))
+    (count : FDisjoint Av avLit (avOp swAdd) pxLt (av (blXab r m)) (av p)) :
+    Eq Nat (srLoad (gdRam (blExit b raw env r m world)) p four) (srLoad m p four) :=
+  let final := blExit b raw env r m world;
+  let spec := blPublished r m;
+  trans Nat (pxRead p (gdRam final)) (pxRead p spec) (pxRead p m)
+    (blObservedPixel final spec p (fun (j : Nat) (live : Lt j four) =>
+      publishEffect b raw env r m world (add p j) loaded sf sd words stack (outside j live) dw dh dp dr dst))
+    (blKeep r m p pointer count)

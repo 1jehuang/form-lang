@@ -37,6 +37,32 @@ class LoweringProofTest(unittest.TestCase):
     def test_checked_publication(self):
         lowering_proof.check(self.proofs, self.source, self.pin, self.procs)
 
+    def check_changed_term(self, module, goal, old, new):
+        # Reapprove the altered proof fixture, so rejection must be a real
+        # type error, not just a mismatching closure or missing receipt.
+        source = self.work / goal
+        shutil.copytree(self.source, source)
+        path = source / (module + '.form')
+        text = path.read_text()
+        self.assertEqual(text.count(old), 1)
+        path.write_text(text.replace(old, new))
+        digest = sha256()
+        for path in lowering_proof._libraries(source):
+            digest.update(path.name.encode('ascii') + b'\0' + path.read_bytes() + b'\0')
+        with patch.object(lowering_proof, 'PIN', digest.hexdigest()), \
+                self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
+            lowering_proof.check(self.proofs, source, self.pin, self.procs)
+
+    def test_store_width(self):
+        self.check_changed_term('PixelRam', 'pxColor', 'srStore m a four c', 'srStore m a two c')
+
+    def test_channel_order(self):
+        self.check_changed_term('PixelRam', 'pxBGR0', 'Eq Nat (out p) b', 'Eq Nat (out p) r')
+
+    def test_pixel_address(self):
+        self.check_changed_term('Lowering', 'blObservedPixel',
+                                'srLoad (gdRam final) p four', 'srLoad (gdRam final) (succ p) four')
+
     def repin_display(self, source, text):
         text = re.sub(rb'(?m)^module Display [0-9a-f]{64}$',
                       b'module Display ' + lowering_proof._closure(source, 'Display'), text)

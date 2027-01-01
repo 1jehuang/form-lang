@@ -20,14 +20,14 @@ require = machine.require
 # Additional proof closure. Machine.form and its imports are already pinned
 # in machine.stage. Shared declarations must come from the approved source
 # closure itself, not from a second copy of the ABI or memory transition.
-SHARED = ('Types', 'FrameTypes', 'RenderModel', 'SurfaceModel', 'PublishSpec')
+SHARED = ('Types', 'FrameTypes', 'RenderModel', 'SurfaceModel', 'PixelMemory', 'PublishSpec')
 EXTRA = ('AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = '647b7af073dc329330b90d6d8f329b9ef7c1476660fcef39fd4016c05796a752'
+PIN = 'be666a35e0e861d153eb2440c2a36c8beab5dfad23262b9cdfe12b9d727d7620'
 
 
 def _libraries(source):
     kernel = machine.ROOT / 'scripts/kernel'
-    return [source / 'Lowering.form', kernel / 'Words.form',
+    return [source / 'Lowering.form', source / 'PixelRam.form', kernel / 'Words.form',
             *(kernel / 'access' / f'{name}.form' for name in EXTRA)]
 
 
@@ -112,5 +112,7 @@ def check(work, source, pin, procs):
             'Form rejected rfPublish lowering:\n' + result.stdout[-700:])
     lines = result.stdout.splitlines()
     for name in ('ArchBody_rfPublish', 'ArchFlow_rfPublish', 'bytes_rfPublish_0', 'verifiedRF',
-                 'blLayout', 'blRun', 'blLinkedRun', 'publishLowered', 'blEffect', 'publishEffect'):
+                 'pxColor', 'pxBGR0', 'pxPalette', 'pxPointFrame', 'pxWideFrame',
+                 'blLayout', 'blRun', 'blLinkedRun', 'publishLowered', 'blEffect', 'publishEffect',
+                 'blKeep', 'blObservedPixel', 'publishPixel'):
         require(lines.count(f'checked {name} by term') == 1, f'missing or repeated lowering claim: {name}')

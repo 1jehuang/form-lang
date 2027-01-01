@@ -1,0 +1,149 @@
+import AccessOps
+import AccessRound
+
+# pxMem is the same phantom lift as Av. Store and read operations use
+# the concrete byte map, including when their input is a lifted constant.
+def PxMem : Type1 := Type -> SpMap
+def pxMem (m : SpMap) : PxMem := fun (X : Type) => m
+def pxLt (x y : Av) : Prop := Lt (avN x) (avN y)
+def PxRGB (c : Nat) : Prop := FLe Av pxLt (av c) (avLit rRGB)
+
+def pxSnapshot (m : SpMap) (a offset : Av) : Av :=
+  av (srLoad m (swAdd (avN a) (avN offset)) eight)
+def pxStore (size : Nat) (a x : Av) (s : PxMem) : PxMem :=
+  fun (X : Type) => srStore (s X) (avN a) size (avN x)
+
+# Compare the compact bit strings before taking their unary values.
+theorem pxPixelWidth : Eq Nat (alLit rPixelBytes) four := eq_refl four
+theorem pxWideWidth : Eq Nat (alLit rWideBytes) eight := eq_refl eight
+theorem pxRGBCutoff : Eq Nat (succ (alLit rRGB)) (pow2 (mul eight three)) :=
+  let k := mul eight three;
+  let b := alBits rRGB;
+  let high := shlK k (n1 nz);
+  @eq_trans Nat (succ (alLit rRGB)) (val (swInc b)) (pow2 k)
+    (@eq_symm Nat (val (swInc b)) (succ (val b)) (sw_inc_val b))
+    (@eq_trans Nat (val (swInc b)) (val high) (pow2 k)
+      (@eq_congr N Nat (swInc b) high val (eq_refl (swInc b)))
+      (@eq_trans Nat (val high) (mul (pow2 k) one) (pow2 k)
+        (shlK_sound k (n1 nz)) (mul_one (pow2 k))))
+
+theorem pxFitsRGB (c : Nat) (ok : PxRGB c) : Lt c (pow2 (mul eight three)) :=
+  let white := alLit rRGB;
+  let bound := Le c white;
+  pxRGBCutoff (Lt c) (lt_or_le white c bound
+    (fun (bad : Lt white c) => ok bad bound) (fun (h : bound) => h))
+
+# Natural addresses inside each SystemRam span. put and write take
+# the already computed base address, not a displacement.
+def pxPut (a c : Nat) (m : SpMap) : SpMap := srStore m a four c
+def pxRead (p : Nat) (m : SpMap) : Nat := srLoad m p four
+
+theorem pxColor (p c : Nat) (ok : PxRGB c) :
+    forall (m : SpMap), Eq Nat (pxRead p (pxPut p c m)) c :=
+  fun (m : SpMap) => brExact m four c p
+    (le_trans (succ c) (pow2 (mul eight three)) (pow2 (mul eight four))
+      (pxFitsRGB c ok) (pow2_mono (mul eight three) eight))
+
+# Equality of the actual (nonwrapping) byte addresses implies equality
+# after any common projection. Its contrapositive needs no injectivity.
+# In particular both natural add and swAdd are supported. This does not
+# change srStore into a per-byte wrapping memory or discharge permission.
+def pxPlus (wrap : Nat -> Nat) (a i : Nat) : Nat := wrap (add a i)
+
+theorem pxMiss (wrap : Nat -> Nat) (x y : Nat) (apart : FNot (Eq Nat (wrap x) (wrap y))) :
+    Same (beq y x) no :=
+  let hit := beq y x;
+  bit_cases hit (Same hit no)
+    (fun (e : Same hit yes) => apart
+      (@eq_congr Nat Nat x y wrap (@eq_symm Nat y x (beq_sound y x e))) (Same hit no))
+    (fun (e : Same hit no) => e)
+
+theorem pxOutside (wrap : Nat -> Nat) (p a n v : Nat) (m : SpMap)
+    (apart : forall (i j : Nat), Lt i n -> Lt j four ->
+      FNot (Eq Nat (pxPlus wrap a i) (pxPlus wrap p j))) :
+    Eq Nat (pxRead p (srStore m a n v)) (pxRead p m) :=
+  bdLocal (srStore m a n v) m p four (fun (j : Nat) (hj : Lt j four) =>
+    srStore_outside m (add p j) n a v (fun (i : Nat) (hi : Lt i n) =>
+      pxMiss wrap (add a i) (add p j) (apart i j hi hj)))
+
+# Move the byte query one slot down a little-endian store.
+theorem pxSkip (m : SpMap) (a n v i b : Nat)
+    (h : Eq Nat (srStore m (succ a) n (srRest v) (add (succ a) i)) b) :
+    Eq Nat (srStore m a (succ n) v (add a (succ i))) b :=
+  let tail := srStore m (succ a) n (srRest v);
+  let p := add (succ a) i;
+  bn_nat_succ_add a i (fun (x : Nat) => Eq Nat (srStore m a (succ n) v x) b)
+    (@eq_trans Nat (srStore m a (succ n) v p) (tail p) b
+      (srMiss (beq p a) (srByte v) (tail p) (bdMiss a i)) h)
+
+def PxChannels (out : SpMap) (p c : Nat) (Q : Prop) : Prop :=
+  forall (r g b : Nat), Below r n256 -> Below g n256 -> Below b n256 ->
+    Eq Nat c (add (mul n256 (add (mul n256 r) g)) b) ->
+    Eq Nat (out p) b -> Eq Nat (out (add p one)) g ->
+    Eq Nat (out (add p two)) r -> Eq Nat (out (add p three)) zero -> Q
+
+def PxBGR0 (put : Nat -> Nat -> SpMap -> SpMap) : Prop :=
+  forall (p c : Nat) (m : SpMap), PxRGB c ->
+  forall (Q : Prop), PxChannels (put p c m) p c Q -> Q
+
+theorem pxBGR0 : PxBGR0 pxPut :=
+  fun (p c : Nat) (m : SpMap) (ok : PxRGB c) (Q : Prop)
+      (use : PxChannels (pxPut p c m) p c Q) =>
+    let u := srRest c;
+    let t := srRest u;
+    let b := srByte c;
+    let g := srByte u;
+    let r := srByte t;
+    let clear := bpZero (srRest t) (bpRest t zero (bpRest u one (bpRest c two (pxFitsRGB c ok))));
+    let red := @eq_trans Nat t (add zero r) r
+      (clear (fun (x : Nat) => Eq Nat t (add (mul n256 x) r)) (srSplit t)) (zero_add r);
+    let rg := red (fun (x : Nat) => Eq Nat u (add (mul n256 x) g)) (srSplit u);
+    let rgb := rg (fun (x : Nat) => Eq Nat c (add (mul n256 x) b)) (srSplit c);
+    use r g b (srByte_bound t) (srByte_bound u) (srByte_bound c) rgb
+      (brHead m p three c)
+      (pxSkip m p three c zero g (brHead m (succ p) two u))
+      (pxSkip m p three c one r (pxSkip m (succ p) two u zero r (brHead m (add p two) one t)))
+      (pxSkip m p three c two zero (pxSkip m (succ p) two u one zero
+        (pxSkip m (add p two) one t zero zero
+          (@eq_trans Nat (srStore m (add p three) one (srRest t) (add p three)) (srByte (srRest t)) zero
+            (brHead m (add p three) zero (srRest t))
+            (@eq_congr Nat Nat (srRest t) zero srByte clear)))))
+
+def pxReadAv (p : Av) (m : PxMem) : Av := av (pxRead (avN p) (m Nat))
+
+theorem pxEqAv (x y : Nat) (same : Eq Nat x y) : FEq Av (av x) (av y) :=
+  fun (P : Av -> Prop) => same (fun (v : Nat) => P (av v))
+
+theorem pxColorAv (p : Av) (c : Nat) (ok : FLe Av pxLt (av c) (avLit rRGB)) :
+    FColor Av PxMem (pxStore four) pxReadAv p (av c) :=
+  fun (m : PxMem) => pxEqAv (pxRead (avN p) (pxPut (avN p) c (m Nat))) c
+    (pxColor (avN p) c ok (m Nat))
+
+# InkSource transports only the white literal or the value of a node
+# field. No equality principle for arbitrary Type -> Nat is required.
+theorem pxPalette (m : SpMap) (p : Av) :
+    Palette Av PxMem avLit pxLt (pxSnapshot m) (pxStore four) pxReadAv p :=
+  let valid := fun (c : Av) => FLe Av pxLt c (avLit rRGB) -> FColor Av PxMem (pxStore four) pxReadAv p c;
+  fun (c : Av) (ink : InkSource Av avLit (pxSnapshot m) c) =>
+    ink valid (pxColorAv p (alLit rRGB))
+      (fun (a : Av) => pxColorAv p (srLoad m (swAdd (avN a) (alLit rNodeFill)) eight))
+
+theorem pxPointFrame (p : Av) :
+    FPointFrame Av PxMem avLit (avOp swAdd) pxLt (pxStore four) pxReadAv p :=
+  fun (a c : Av) (m : PxMem) (apart : FDisjoint Av avLit (avOp swAdd) pxLt a p) =>
+    let q := avN p;
+    let t := avN a;
+    pxEqAv (pxRead q (pxPut t (avN c) (m Nat))) (pxRead q (m Nat))
+      (pxOutside swWord q t four (avN c) (m Nat)
+        (fun (i j : Nat) (hi : Lt i four) (hj : Lt j four) (same : Eq Nat (swAdd t i) (swAdd q j)) =>
+          apart (av j) hj (av i) hi (pxEqAv (swAdd t i) (swAdd q j) same)))
+
+theorem pxWideFrame (p : Av) :
+    WideFrame Av PxMem avLit (avOp swAdd) pxLt (pxStore eight) pxReadAv p :=
+  fun (a v : Av) (m : PxMem) (apart : WideApart Av avLit (avOp swAdd) pxLt a p) =>
+    let q := avN p;
+    let t := avN a;
+    pxEqAv (pxRead q (srStore (m Nat) t eight (avN v))) (pxRead q (m Nat))
+      (pxOutside swWord q t eight (avN v) (m Nat)
+        (fun (i j : Nat) (hi : Lt i eight) (hj : Lt j four) (same : Eq Nat (swAdd t i) (swAdd q j)) =>
+          apart (av i) (av j) hi hj (pxEqAv (swAdd t i) (swAdd q j) same)))

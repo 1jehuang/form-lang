@@ -131,6 +131,22 @@ for distinct visible pixels, separation from the two publication fields,
 and the readback and disjointness laws of individual stores. This is not a
 proof of allocation, stable snapshots, or the parser and layout premises.
 
+### Concrete store laws
+
+`PixelMemory.form` defines the observer laws for both checks. The canvas
+scan proves that its ink is either white or a node fill. Each subsequent
+solid draw uses a node fill. Together with the RGB guards this is enough
+to use `Palette`: no store has to round-trip arbitrary inhabitants of a
+lifted representation type.
+
+`PixelRam.form` proves those single-store laws on the machine's `SystemRam`.
+`pxBGR0` gives the three base-256 digits of a 24-bit color in little-endian
+order and a zero fourth byte. `pxPalette` proves readback. `pxPointFrame`
+and `pxWideFrame` preserve a four-byte read across disjoint four- and
+eight-byte writes. These are statements about actual byte addresses, not
+just distinct starting pointers. The lifted `Av` operations here are not
+an instance of the entire `FillArithmetic` interface.
+
 ## What actually linked?
 
 The publisher keeps static relocation records (`--emit-relocs`) and runs
@@ -189,6 +205,12 @@ use the modeled little-endian RAM in order, not an assumed final image.
 only the count field in that independent specification and refreshes its
 source pin. Form then rejects `blEffect` even though the source and machine
 still agree with one another.
+
+`publishPixel` applies this result four times and reassembles a single
+`srLoad` in the actual final configuration. The pixel must miss the stack
+at **each** byte and be disjoint from the two output fields. Its original
+value is arbitrary. The lowering checks include re-pinned controls for a
+two-byte store, swapped red and blue, and a shifted final pixel address.
 
 This is an isolated-entry theorem. `BlInputs` requires word bounds, separated
 stack slots, the four input fields clear of those slots and the first output

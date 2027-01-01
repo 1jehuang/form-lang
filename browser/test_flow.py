@@ -192,7 +192,7 @@ end
 
     def pixel_modules(self):
         here = pathlib.Path(__file__).resolve().parent
-        for name in ('Types', 'RenderModel', 'SurfaceModel', 'NameModel', 'FillModel'):
+        for name in ('Types', 'RenderModel', 'SurfaceModel', 'NameModel', 'PixelMemory', 'FillModel'):
             self.source(name, (here / (name + '.form')).read_text())
         return [self.source(name, (here / (name + '.form')).read_text().replace(
                 'system implements Profile', 'system implements Model')) for name in ('Core', 'Raster')]
