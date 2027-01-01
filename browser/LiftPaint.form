@@ -1,0 +1,68 @@
+import PairResult
+import LiftKit
+
+# The CALL pushes the physical IP in this machine, not a recomputed
+# address from a smaller image. Recover the natural address before pnRun.
+theorem uaPointer (code : SxCode) (args : PaCode code) (call : Eq SxSite (code ib7d) pcCall) (sites : BpCode code)
+    (ip : SpMap) (fit : Lt (ip ib7e) swBase) (raw : SpEval) (env : SpEnv) (chain : NList)
+    (r m world : SpMap) (start : PnStart r m)
+    (span : Lt (add (pmPixels r m) (fvSize (pmPitch r m) (pmHeight r m))) swBase)
+    (cx : Lt (pnX r m) (pmPitch r m)) (top : Le (pmScroll r m) (pnY r m)) (cy : Lt (pnRow r m) (pmHeight r m)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (PnResult chain r m world (ip ib7e) (pnAddress r m))
+      ib3b (blAtSite chain ib7a r m world) :=
+  let a := paRegs r m;
+  let exact := puExact (pmPixels r m) (pmPitch r m) (pmHeight r m) (pnX r m) (pnRow r m) span cx cy;
+  pnRun code args call sites ip fit raw env chain r m world start ib31 (pnAddress r m)
+    (exact (PvChoice a m ib31) (pvHit a m cx top cy))
+
+# Resume in the same machine and RAM returned by brPixel. The outer
+# link, like the rectangle homes, is supplied only on the original RAM.
+theorem uaPaint (code : SxCode) (ip : SpMap) (kit : UaKit code) (linkFit : Lt (ip ib7e) swBase)
+    (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (start : PnStart r m) (stack : PmStack r) (n h : Nat)
+    (base : Lt zero (pmPixels r m)) (span : Lt (add (pmPixels r m) (fvSize (pmPitch r m) (pmHeight r m))) swBase)
+    (view : Lt (add (pmScroll r m) (pmHeight r m)) swBase) (top : Le (pmScroll r m) (pnY r m))
+    (cols : Le (add (pnX r m) (succ n)) (pmPitch r m)) (rows : Le (add (pnRow r m) (succ h)) (pmHeight r m))
+    (space : FvSpace (r eight) (pmPixels r m) (pmPitch r m) (pmHeight r m)) (rgb : PxRGB (pmInk r m))
+    (count : Eq Nat (pnHome r m ib20) (succ n)) (stride : Eq Nat (pnHome r m ib38) (pmPitch r m))
+    (limit : Eq Nat (pnHome r m ib40) (add (pnY r m) (succ h)))
+    (outer : FvOuter ip (r eight) (pmPixels r m) (pmPitch r m) (pmHeight r m) m chain) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (PmPaint chain r m world (succ n) (succ h))
+      (pmPaintSteps (succ n) (succ h)) (blAtSite chain ib7a r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := blAtSite chain ib7a r m world;
+  let link := ip ib7e;
+  let fp := r eight;
+  let pixels := pmPixels r m;
+  let width := pmPitch r m;
+  let height := pmHeight r m;
+  let x := pnX r m;
+  let row := pnRow r m;
+  let p := pnAddress r m;
+  let w := succ n;
+  let k := succ h;
+  let steps := fvSteps w k;
+  let hit := PnResult chain r m world link p;
+  let post := PmPaint chain r m world w k;
+  let after := BlAfter step post steps;
+  let source := pmSource r m n h base span view top cols rows;
+  let run := kit (BlAfter step post (add steps ib3b) at)
+    (fun (entry : CkCode code) (args : PaCode code) (call : Eq SxSite (code ib7d) pcCall)
+        (body : BpCode code) (sites : PmSuffix code) =>
+      let first := uaPointer code args call body ip linkFit raw env chain r m world start span
+        (fhClip x w width zero cols (le_zero n)) top (fhClip row k height zero rows (le_zero h));
+      rtJoin step ib3b steps at hit post first (fun (d : SpConfig) (ok : hit d) =>
+        let pixel := PnResult_source chain r m world link p d ok;
+        PnResult_machine chain r m world link p d ok (after d)
+          (fun (a u : SpMap) (eq : Eq SpConfig d (blAtSite chain ib7e a u world)) (value : Eq Nat (a zero) p)
+              (sp : Eq Nat (a seven) (r seven)) (bp : Eq Nat (a eight) fp) (live : PdLive r m link u) =>
+            let ready := pmStart r m a u link w k stack base span view top cols rows space count stride limit value bp live;
+            let safe := FvSaved fp pixels width height (swAdd fp eight);
+            let back := pmOuter ip r m u link stack live safe chain outer;
+            let fill := fvRun ib3a code (PmSuffix_scale code sites) (PmSuffix_line code sites) (PmSuffix_fill code sites)
+              (PmSuffix_jump code sites) (PmSuffix_exit code sites) ip raw env chain a u world
+              pixels width height (pmScroll r m) x row n h (pmInk r m) rgb ready
+              (symm Nat (a eight) fp bp (fun (f : Nat) => FvOuter ip f pixels width height u chain) back);
+            let resume := blAtSite chain ib7e a u world;
+            symm SpConfig d resume eq after (pmDeliver chain r m world a u w k link stack live bp pixel source
+              (shFinal (spRun step steps resume)) fill))));
+  pmDuration w k (fun (t : Nat) => BlAfter step post t at) run

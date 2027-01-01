@@ -45,14 +45,14 @@ class LoweringProofTest(unittest.TestCase):
         lowering_proof._pointer_image(self.proofs, procs)
         lowering_proof._rectangle(self.proofs, source, profile, fill)
 
-    def check_changed_term(self, module, goal, old, new, *, entry=None):
+    def check_changed_term(self, module, goal, old, new, *, entry=None, occurrences=1):
         # Reapprove the altered proof fixture, so rejection must be a real
         # type error, not just a mismatching closure or missing receipt.
         source = self.work / goal
         shutil.copytree(self.source, source)
         path = source / (module + '.form')
         text = path.read_text()
-        self.assertEqual(text.count(old), 1)
+        self.assertEqual(text.count(old), occurrences)
         path.write_text(text.replace(old, new))
         digest = sha256()
         for path in lowering_proof._libraries(source):
@@ -65,6 +65,12 @@ class LoweringProofTest(unittest.TestCase):
                 lowering_proof._paint_image(self.proofs, self.procs)
                 lowering_proof._canvas_images(self.proofs, self.procs)
                 lowering_proof._linked(self.proofs, entry, ('paintCalledCanvas',))
+            elif entry in ('LiftAgreement', 'LiftResident'):
+                profile = self.stage_pair(source, pin)
+                lowering_proof._paint_image(self.proofs, self.procs)
+                job = 'FillCallerRun' if entry == 'LiftAgreement' else 'FillPlacementRun'
+                rows = lowering_proof._raster_rows(source, profile)
+                lowering_proof._projected(self.proofs, job, entry, rows, ())
             elif entry == 'NameLoaded':
                 profile = lowering_proof._stage(self.proofs, source, pin)
                 lowering_proof._names(self.proofs, source, profile, self.procs)
@@ -478,6 +484,67 @@ class LoweringProofTest(unittest.TestCase):
     def test_paint_observes_returned_ram(self):
         self.check_changed_term('PaintStop', 'tmReturned', 'let out := gdRam z;\n  forall', 'let out := m;\n  forall')
 
+    def test_lift_projections(self):
+        self.stage_pair(self.source, self.pin)
+        lowering_proof._paint_image(self.proofs, self.procs)
+        lowering_proof._canvas_images(self.proofs, self.procs)
+        lowering_proof._fill_gap(self.proofs, self.procs)
+        lowering_proof._name_gap(self.proofs, self.procs)
+        for entry, pin in (('LiftAgreement', 'LIFT_PIN'), ('LiftResident', 'LIFT_SITES_PIN'),
+                           ('LiftWidth', 'FILL_GAP_PIN'), ('TagWidth', 'NAME_GAP_PIN')):
+            with self.subTest(entry=entry):
+                self.check_projection(entry, pin)
+
+    def test_lift_interval_bytes(self):
+        # A lone changed RX byte inside either unvisited region cannot be
+        # replaced by an equal-width placeholder or its assembly operand.
+        lowering_proof._stage(self.proofs, self.source, self.pin)
+        lowering_proof._canvas_images(self.proofs, self.procs)
+        for name, quote, entry in (('brBlend', lowering_proof._fill_gap, 'LiftWidth'),
+                                   ('brSame', lowering_proof._name_gap, 'TagWidth')):
+            with self.subTest(entry=entry):
+                group = self.procs.copy()
+                i = next(i for i, p in enumerate(group) if p.name == name)
+                p = group[i]
+                group[i] = replace(p, data=bytes([p.data[0] ^ 1]) + p.data[1:])
+                claims = quote(self.proofs, group)
+                with self.assertRaisesRegex(ValueError, 'declaration ugLead0 failed type checking'):
+                    lowering_proof._linked(self.proofs, entry, claims)
+                with self.assertRaisesRegex(ValueError, 'gap inventory'):
+                    quote(self.proofs, group[:i] + group[i+1:])
+
+    def test_lift_call_operand(self):
+        profile = self.stage_pair(self.source, self.pin)
+        wrong = self.changed_operand('brPaint', 32, 0xffff8ee8, 0xffff8ee9)
+        machine.verify(lowering_proof._paint_image(self.proofs, wrong))
+        with self.assertRaisesRegex(ValueError, 'declaration ptView failed type checking'):
+            lowering_proof._lift(self.proofs, self.source, profile)
+
+    def test_lift_gap_width(self):
+        self.check_changed_term('IntervalSizes', 'ubDistance', 'encU32 ibde ib6e', 'encU32 ibdd ib6e',
+                                entry='LiftResident')
+
+    def test_lift_loaded_endpoint(self):
+        self.check_changed_term('LiftResident', 'ucResident',
+                                '(pixel : GbAt b bpText m) (caller : GbAt (ubPaint b) ptText m) :\n    UcSites',
+                                '(pixel : GbAt (succ b) bpText m) (caller : GbAt (ubPaint b) ptText m) :\n    UcSites',
+                                entry='LiftResident')
+
+    def test_lift_push_alias(self):
+        # Change both the precondition and its eliminator, so only the
+        # pixel-pointer readback can expose the conflicting stack write.
+        self.check_changed_term('LiftPush', 'ucInputs', 'UcApart r ib90',
+                                'Eq Nat (swAdd (r four) ib90) (ucRegs r seven)',
+                                entry='LiftAgreement', occurrences=2)
+
+    def test_lift_call_clock(self):
+        self.check_changed_term('LiftTrace', 'ucJump', 'spRun step (succ n)', 'spRun step n', entry='LiftAgreement')
+
+    def test_lift_stale_source(self):
+        self.check_changed_term('LiftOriginal', 'udOriginal',
+                                '(cyPainted d x y w h c m n k live span view count limit)', 'src',
+                                entry='LiftAgreement')
+
     def test_clip_loaded_operands(self):
         profile = lowering_proof._stage(self.proofs, self.source, self.pin)
         # Each changed operand is reflected in both the assembly and RX.
@@ -545,7 +612,7 @@ class LoweringProofTest(unittest.TestCase):
         self.check_changed_term('PairNull', 'pmOutside', 'Le width x -> P ib1c', 'Le width x -> P ib1d')
 
     def test_pair_paint_steps(self):
-        self.check_changed_term('PairPaint', 'pmDuration', '(ftSteps w) h) ib4b', '(ftSteps w) h) ib4a')
+        self.check_changed_term('PairResult', 'pmDuration', '(ftSteps w) h) ib4b', '(ftSteps w) h) ib4a')
 
     def test_pair_return_ram(self):
         self.check_changed_term('PairResult', 'pmDeliver',

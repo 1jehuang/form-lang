@@ -1,0 +1,49 @@
+import IntervalWidth
+import LoadedPrefix
+
+# A short observation before each whole-list comparison keeps a bad
+# leading opcode from forcing reduction of hundreds of matching octets.
+def uiLead : NList -> Nat := listRec (fun (l : NList) => Nat) zero
+  (fun (x : Nat) (l : NList) (tail : Nat) => x)
+
+# No decoding or execution assumption is needed to count unvisited sites.
+# Every block still has actual op/operand fields and separate RX bytes.
+def UiBlock (i : SeImage) (t : NList) (n : Nat) : Prop := forall (Q : Prop),
+  (Eq NList (seText i) t -> Eq Nat (siLength (seText i)) n -> Holds (clLive i) -> Q) -> Q
+
+theorem uiPart {i : SeImage} {t : NList} {n : Nat} (raw : Eq NList (seText i) t)
+    (width : Eq Nat (siLength t) n) (live : Holds (clLive i)) : UiBlock i t n :=
+  fun (Q : Prop) (use : Eq NList (seText i) t -> Eq Nat (siLength (seText i)) n -> Holds (clLive i) -> Q) =>
+    use raw (trans Nat (siLength (seText i)) (siLength t) n (vxByteWidth raw) width) live
+
+theorem uiLive (r : SeImage) (ok : Holds (clLive r)) : forall (l : SeImage), Holds (clLive l) ->
+    Holds (clLive (seAppend l r)) :=
+  let P := fun (l : SeImage) => Holds (clLive l) -> Holds (clLive (seAppend l r));
+  seInd P (fun (h : Holds yes) => ok)
+    (fun (s : SeSite) (l : SeImage) (ih : P l) (h : Holds (clLive (sePush s l))) =>
+      let bit := leb one (siLength (seBytes s));
+      let more := clLive (seAppend l r);
+      symm Bit bit yes (land_l bit (clLive l) h) (fun (x : Bit) => Holds (andB x more))
+        (ih (land_r bit (clLive l) h)))
+
+theorem uiJoin {l r : SeImage} {a b : NList} {x h y k : Nat} (d c : Nat)
+    (left : UiBlock l a (encDigit x h)) (right : UiBlock r b (encDigit y k))
+    (low : Eq Nat (add x y) (encDigit d c)) : UiBlock (seAppend l r) (siJoin a b) (encDigit d (add (add h k) c)) :=
+  let i := seAppend l r;
+  let t := siJoin a b;
+  let n := encDigit d (add (add h k) c);
+  let show := fun (j : SeImage) => Eq Nat (siLength (seText j));
+  fun (Q : Prop) (use : Eq NList (seText i) t -> show i n -> Holds (clLive i) -> Q) =>
+    left Q (fun (lraw : Eq NList (seText l) a) (lw : show l (encDigit x h)) (ll : Holds (clLive l)) =>
+      right Q (fun (rraw : Eq NList (seText r) b) (rw : show r (encDigit y k)) (rl : Holds (clLive r)) =>
+        let text := fun (u v : NList) => Eq NList (seText i) (siJoin u v);
+        let raw := lraw (fun (u : NList) => text u b) (rraw (text (seText l)) (seTextAppend l r));
+        use raw (vxCarry d c (@vxDigitJoin l r x h y k lw rw) low) (uiLive r rl l ll)))
+
+theorem uiWidth {i : SeImage} {t : NList} {n : Nat} (checked : UiBlock i t n) : Eq Nat (siLength (seText i)) n :=
+  let same := Eq Nat (siLength (seText i)) n;
+  checked same (fun (raw : Eq NList (seText i) t) (width : same) (live : Holds (clLive i)) => width)
+
+theorem uiPositive {i : SeImage} {t : NList} {n : Nat} (checked : UiBlock i t n) : Holds (clLive i) :=
+  checked (Holds (clLive i)) (fun (raw : Eq NList (seText i) t) (width : Eq Nat (siLength (seText i)) n)
+    (live : Holds (clLive i)) => live)

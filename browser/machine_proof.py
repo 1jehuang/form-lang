@@ -174,14 +174,23 @@ def nested(heads, tail):
     return ' ('.join([*parts, tail]) + ')' * len(parts)
 
 
+def frame_size(proc):
+    size = proc.code[2].digits
+    return f'encS{8 * len(size)} ' + ' '.join(map(digit, size))
+
+
+def arguments(site, frame):
+    mode = {0: 'Bare', 1: 'Byte', 4: 'Word', 8: 'Wide'}[len(site.digits)]
+    if site.op in 'UXadgj':
+        mode = 'Home8'
+    return ' '.join([f'lc{mode}', frame, *map(digit, site.digits)])
+
+
 def piece(out, index, name, code, data, prior, frame, after, prefix):
     """Separate checked operations, operand fields, and original RX octets."""
     fields, shapes = [], []
     for site in code:
-        mode = {0: 'Bare', 1: 'Byte', 4: 'Word', 8: 'Wide'}[len(site.digits)]
-        if site.op in 'UXadgj':
-            mode = 'Home8'
-        args = ' '.join([f'lc{mode}', frame, *map(digit, site.digits)])
+        args = arguments(site, frame)
         fields.append(f'lcData ({args})')
         site_term = f'(bmSite so_{site.op} ({args}))'
         rule = 'vpBegin' if site.op in 'xQ' else 'vpNew' if site.op == 'z' else 'vpNormal'
@@ -227,8 +236,7 @@ def quote(work, job, procs, *, prefix=''):
     with (work / f'{base}.form').open('w', encoding='ascii') as out:
         print('import Digits', file=out)
         for proc, k in zip(procs, frames[1:]):
-            size = proc.code[2].digits
-            print(f'def {k} : Nat := encS{8 * len(size)} ' + ' '.join(map(digit, size)), file=out)
+            print(f'def {k} : Nat := {frame_size(proc)}', file=out)
 
     parts = []
     for i, proc in enumerate(procs):

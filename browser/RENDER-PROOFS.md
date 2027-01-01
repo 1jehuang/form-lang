@@ -688,6 +688,52 @@ link and the value passed to the continuation. Large operands are also
 checked as four octets before arithmetic. The tests require a specific
 type error, never a checker budget refusal.
 
+### The actual Fill CALL inside brPaint
+
+[paintFillAgreement](LiftAgreement.form) starts **before** site 32 of
+`brPaint`. [ucResident](LiftResident.form) supplies the site and IP facts
+from the RAM-decoded 171-instruction Pixel/Fill pair and 82-instruction
+Paint caller, linked across the intervening image. The two jobs share
+`UcSites`. It specifies instructions and IP bounds, not a callee result,
+a stack history or a memory transformation.
+
+The build checks these intervening intervals separately:
+
+| After | Before | Complete procedures | Instructions | Bytes |
+| --- | --- | ---: | ---: | ---: |
+| `brFill` | `brPaint` | 83 | 6,967 | [28,382](LiftWidth.form) |
+| `brEq` | `brCanvas` | 113 | 8,828 | [35,797](TagWidth.form) |
+
+[The quotation](interval_proof.py) uses the same frames and operand fields
+as the independent machine jobs, which remain mandatory. [Form](IntervalProof.form)
+checks the assembled text against all RX bytes, positive site lengths
+and a balanced sum with checked carries. The first span includes 24,162
+bytes before the actual 244-byte Canvas and 3,976 after it. `ugSame`
+identifies that section with the standalone Canvas image. No padding or
+Python-computed width is assumed. The unvisited code is quoted, not read
+from data RAM or executed by the Fill proof.
+
+The [signed displacement](LiftLanding.form) is −28,952 bytes. It lands
+at ordinal 58, not byte 58. The CALL pushes Paint entry + 132 and the
+nested Pixel CALL pushes Pixel entry + 476. [ucInputs](LiftPush.form)
+derives the first link and preserves the four document measurements.
+Each duration in the Fill table above **increases by one**. The RET
+resumes Paint site 33 in that same machine, with zero in RAX, restored
+RBP and RSP, and unchanged world. [udOriginal](LiftOriginal.form) compares
+the reflected Fill result and the returned grid to RAM **before** the
+push, not to a map containing the new return address. The outside-byte
+claim excludes the callee stack regions and the eight pushed bytes.
+The painted pixel observations have no such exclusion.
+
+`UcSafe` requires byte RAM, word registers, at least 208 bytes below
+caller RSP, a nonzero bounded framebuffer, bounded viewport sum, RGB,
+and the stated document, stack and framebuffer separations. Fetch stays
+immutable, accesses permitted and interrupts disabled. This result alone
+does not justify site 32's arguments from Paint entry or run site 33.
+Controls change RX inside each gap, the CALL operand and matching RX,
+interval width, resident base, stack aliasing, original source RAM and
+instruction count. Budget refusal is not counted as a type error.
+
 ### First visible brPaintRun in the loaded display loop
 
 The three Draw jobs continue the hit case above. [drawLoadedEntry](DrawLoaded.form)

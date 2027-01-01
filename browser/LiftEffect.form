@@ -1,0 +1,81 @@
+import LiftTrace
+
+# Re-read all four document fields before the CALL. The predicate can
+# depend on them jointly, e.g. on both the clipped row and its stride.
+theorem udReads (r m : SpMap) (ret : Nat) (dw : UcApart r ib48) (ds : UcApart r ib78)
+    (dh : UcApart r ib50) (dp : UcApart r ib90) (P : Nat -> Nat -> Nat -> Nat -> Prop) :
+    P (cxWidth (ucRegs r) (ucMem r m ret)) (cxScroll (ucRegs r) (ucMem r m ret))
+      (cxHeight (ucRegs r) (ucMem r m ret)) (cxPixels (ucRegs r) (ucMem r m ret)) ->
+      P (cxWidth r m) (cxScroll r m) (cxHeight r m) (cxPixels r m) :=
+  let at := swAdd (r four);
+  let old := fun (i : Nat) => srLoad m (at i) eight;
+  let now := fun (i : Nat) => srLoad (ucMem r m ret) (at i) eight;
+  let keep := fun (i : Nat) (sep : UcApart r i) =>
+    blMiss m (at i) (ucRegs r seven) ret (old i) sep (refl Nat (old i));
+  fun (ok : P (now ib48) (now ib78) (now ib50) (now ib90)) =>
+    let width := keep ib48 dw (fun (w : Nat) => P w (now ib78) (now ib50) (now ib90)) ok;
+    let scroll := keep ib78 ds (fun (s : Nat) => P (old ib48) s (now ib50) (now ib90)) width;
+    let height := keep ib50 dh (fun (h : Nat) => P (old ib48) (old ib78) h (now ib90)) scroll;
+    keep ib90 dp (P (old ib48) (old ib78) (old ib50)) height
+
+# In addition to the callee frames, the caller gives up the word
+# containing its return address. Pixel readback needs no exclusions.
+def UdEffect (r out src : SpMap) : Prop := forall (q : Nat), CjAway (ucRegs r) q ->
+  SrOutside q (ucRegs r seven) eight -> Eq Nat (out q) (src q)
+
+def UdFrame (r m out : SpMap) (p pitch w h : Nat) : Prop := forall (q : Nat), CjAway (ucRegs r) q ->
+  SrOutside q (ucRegs r seven) eight ->
+  (forall (j : Nat), Lt j h -> SrOutside q (fyRow p pitch j) (mul four w)) -> Eq Nat (out q) (m q)
+
+def UdDone (stack : NList) (r m world : SpMap) (end : SpConfig) : Prop :=
+  let out := gdRam end;
+  forall (Q : Prop), (CjReturn stack (ucRegs r) world end -> BlBytes out -> UdEffect r out m -> Q) -> Q
+
+def UdWritten (stack : NList) (r m world : SpMap) (w h : Nat) (end : SpConfig) : Prop :=
+  let out := gdRam end;
+  let pixels := cxPixels r m;
+  let width := cxWidth r m;
+  let row := natSub (cxY r m) (cxScroll r m);
+  let p := puNatural pixels width (r three) row;
+  forall (Q : Prop), (CjReturn stack (ucRegs r) world end -> BlBytes out ->
+    FvPixels pixels width (r three) row w h (r six) out -> UdEffect r out (cjGrid r m w h) ->
+    UdFrame r m out p (mul four width) w h -> Q) -> Q
+
+theorem udDone (stack : NList) (r m world : SpMap) (ret : Nat) (end : SpConfig)
+    (done : CjDone stack (ucRegs r) (ucMem r m ret) world end) : UdDone stack r m world end :=
+  let a := ucRegs r;
+  let u := ucMem r m ret;
+  let out := gdRam end;
+  let back := CjReturn stack a world end;
+  fun (Q : Prop) (give : back -> BlBytes out -> UdEffect r out m -> Q) =>
+    done Q (fun (resume : back) (bytes : BlBytes out) (frame : CvFrame (ceBase a) u out) =>
+      give resume bytes (fun (q : Nat) (away : CjAway a q) (skip : SrOutside q (a seven) eight) =>
+        let clear := @and_left (CvOutside (ceBase a) q) (PdOutside (ceRegs a) q) away;
+        trans Nat (out q) (u q) (m q) (frame q clear) (srStore_outside m q eight (a seven) ret skip)))
+
+# The paint result already uses the old measurements, but its pointwise
+# effect still starts on the pushed map. Remove that store only at q.
+theorem udWritten (stack : NList) (r m world : SpMap) (ret w h : Nat) (end : SpConfig)
+    (paint : CjActual r m (CjPaint stack (ucRegs r) (ucMem r m ret) world w h end)) :
+    UdWritten stack r m world w h end :=
+  let a := ucRegs r;
+  let u := ucMem r m ret;
+  let out := gdRam end;
+  let back := CjReturn stack a world end;
+  let pixels := cxPixels r m;
+  let width := cxWidth r m;
+  let row := natSub (cxY r m) (cxScroll r m);
+  let p := puNatural pixels width (r three) row;
+  let pitch := mul four width;
+  let grid := fyGrid (r six) w pitch h p;
+  let hit := FvPixels pixels width (r three) row w h (r six) out;
+  fun (Q : Prop) (give : back -> BlBytes out -> hit -> UdEffect r out (grid m) -> UdFrame r m out p pitch w h -> Q) =>
+    paint Q (fun (resume : back) (bytes : BlBytes out) (read : hit) (same : CjEffect a out (grid u))
+        (frame : CjFrame a u out p pitch w h) =>
+      let old := fun (q : Nat) => srStore_outside m q eight (a seven) ret;
+      give resume bytes read
+        (fun (q : Nat) (away : CjAway a q) (skip : SrOutside q (a seven) eight) =>
+          trans Nat (out q) (grid u q) (grid m q) (same q away) (fvPoint (r six) w pitch q h p u m (old q skip)))
+        (fun (q : Nat) (away : CjAway a q) (skip : SrOutside q (a seven) eight)
+            (miss : forall (j : Nat), Lt j h -> SrOutside q (fyRow p pitch j) (mul four w)) =>
+          trans Nat (out q) (u q) (m q) (frame q away miss) (old q skip)))

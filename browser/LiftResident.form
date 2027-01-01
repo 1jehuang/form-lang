@@ -1,0 +1,53 @@
+import LiftHook
+import LiftSpan
+import LiftPlacement
+import LiftPack
+
+# Ordinals count sites, while the location of the second read counts
+# bytes. Both decodes use the same RAM and are linked only after assembly.
+def ucBase (gap : SeImage) : Nat := clCount (seAppend bpImage gap)
+def ucImage (gap : SeImage) (b : Nat) (m : SpMap) : SiImage :=
+  seLink b (seAppend (seAppend (bmRead ibab m b) gap) (bmRead ib52 m (ubPaint b)))
+
+theorem ucLoad (gap : SeImage) (b : Nat) (m : SpMap)
+    (pixel : GbAt b bpText m) (caller : GbAt (ubPaint b) ptText m) :
+    Eq SiImage (ucImage gap b m) (seLink b (seAppend (seAppend bpImage gap) ptImage)) :=
+  let P := fun (l r : SeImage) => Eq SiImage (ucImage gap b m) (seLink b (seAppend (seAppend l gap) r));
+  ptReads m (ubPaint b) caller (P bpImage)
+    (bpReads m b pixel (fun (l : SeImage) => P l (bmRead ib52 m (ubPaint b))) (refl SiImage (ucImage gap b m)))
+
+# Project the CALL without reducing either of the other signed targets.
+theorem ucBind (b base ca ru : Nat) (code : SxCode) (ip : SpMap)
+    (fits : PmFits b) (paint : PtFits (ubPaint b))
+    (shift : PtShift base code ca ib3a ru) (post : Eq Nat (ip (add base ib21)) (add (ubPaint b) ib84))
+    (pair : UaPrefix b code) (ret : Eq Nat (ip ib7e) (pnLink b)) : UcSites base code ip :=
+  let fit := fun (a : Nat) => Lt a swBase;
+  let outer := symm Nat (ip (add base ib21)) (add (ubPaint b) ib84) post
+    fit (ptBound (ubPaint b) paint ib84 decide);
+  let inner := symm Nat (ip ib7e) (pnLink b) ret fit (pmReturnFit b fits);
+  fun (Q : Prop) (give : Eq SxSite (code (add base ib20)) ucSite -> Lt (ip (add base ib21)) swBase ->
+      UaKit code -> Lt (ip ib7e) swBase -> Q) =>
+    give (shift ib20 decide) outer (uaPack b code fits pair) inner
+
+# The caller supplies the CALL and its physical return IP. Reassociate
+# only to observe the pair and its own nested return in this same link.
+theorem ucLinked (gap : SeImage) (b : Nat) (width : Eq Nat (siLength (seText gap)) ubGap)
+    (fits : PmFits b) (paint : PtFits (ubPaint b)) :
+    UcSites (ucBase gap) (siCode (seLink b (seAppend (seAppend bpImage gap) ptImage)))
+      (siIp b (seLink b (seAppend (seAppend bpImage gap) ptImage))) :=
+  let image := seLink b (seAppend (seAppend bpImage gap) ptImage);
+  let end := ubEnd gap b width;
+  let tail := seAppend gap ptImage;
+  let assoc := lcImageAssoc gap ptImage bpImage;
+  ucBind b (ucBase gap) (ubCanvas gap b) (ubRun gap b) (siCode image) (siIp b image) fits paint
+    (ubShift gap b end paint) (ubNext gap b end)
+    (assoc (fun (l : SeImage) => UaPrefix b (siCode (seLink b l))) (uaPrefix b tail fits))
+    (assoc (fun (l : SeImage) => Eq Nat (siIp b (seLink b l) ib7e) (pnLink b)) (uaReturn b tail))
+
+theorem ucResident (gap : SeImage) (b : Nat) (m : SpMap)
+    (width : Eq Nat (siLength (seText gap)) ubGap) (fits : PmFits b) (paint : PtFits (ubPaint b))
+    (pixel : GbAt b bpText m) (caller : GbAt (ubPaint b) ptText m) :
+    UcSites (ucBase gap) (siCode (ucImage gap b m)) (siIp b (ucImage gap b m)) :=
+  symm SiImage (ucImage gap b m) (seLink b (seAppend (seAppend bpImage gap) ptImage))
+    (ucLoad gap b m pixel caller) (fun (i : SiImage) => UcSites (ucBase gap) (siCode i) (siIp b i))
+    (ucLinked gap b width fits paint)

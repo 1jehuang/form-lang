@@ -1,0 +1,83 @@
+import PointerLanding
+import DrawCaller
+
+# From brFill's first byte to brPaint's first byte. The brPixel prefix
+# contributes 219 bytes to both addresses, not to the displacement.
+def ubSpan : Nat := encU32 ib94 ib70 ib00 ib00
+def ubPaint (b : Nat) : Nat := add (add b ibdb) ubSpan
+
+# e8 8e ff ff is -0x7118. Prove the low-byte carry in 0x7094 + 0x84
+# before instantiating the high byte, without normalizing 28952 steps.
+theorem ubCarry (hi : Nat) :
+    Eq Nat (succ (encDigit (encFlip ibe8) (succ hi))) (add (encDigit ib94 hi) ib84) :=
+  refl Nat (add (encDigit ib94 hi) ib84)
+
+theorem ubMagnitude : Eq Nat (encMagnitude ibe8 ib8e ibff ibff) (add ubSpan ib84) :=
+  ubCarry ib70
+
+theorem ubTarget (b : Nat) (fit : PtFits (ubPaint b)) :
+    Eq Nat (encRel32 (add (ubPaint b) ib84) ibe8 ib8e ibff ibff) (add b ibdb) :=
+  let p := ubPaint b;
+  let ip := add p ib84;
+  let delta := add ubSpan ib84;
+  let a := add b ibdb;
+  trans Nat (encRel32 ip ibe8 ib8e ibff ibff) (swSub ip delta) a
+    (congr Nat Nat (swSub ip) (encMagnitude ibe8 ib8e ibff ibff) delta ubMagnitude)
+    (sgExact ip (ptBound p fit ib84 decide) delta a (symm Nat ip (add a delta) (add_assoc a ubSpan ib84)))
+
+# brPixel has positive instruction lengths. Its end is the first brFill
+# site, strictly inside the quoted pair, not the exhaustion sentinel.
+theorem ubEntry (b : Nat) : Eq Nat (seLookup b bpImage (add b ibdb)) ib3a :=
+  let end := pcPixelWidth (fun (n : Nat) => Eq Nat (clEnd bpPixel b) (add b n)) (clWidth bpPixel b);
+  end (fun (ip : Nat) => Eq Nat (seLookup b bpImage ip) ib3a) (clLocate bpFill bpPixel b decide)
+
+theorem ubLookup (gap : SeImage) (b : Nat) :
+    Eq Nat (seLookup b (seAppend (seAppend bpImage gap) ptImage) (add b ibdb)) ib3a :=
+  let a := add b ibdb;
+  let k := seLookup b bpImage a;
+  let hit := ubEntry b;
+  let bound := symm Nat k ib3a hit (fun (j : Nat) => Lt j (clCount bpImage)) decide;
+  let tail := seAppend gap ptImage;
+  lcImageAssoc gap ptImage bpImage (fun (i : SeImage) => Eq Nat (seLookup b i a) ib3a)
+    (trans Nat (seLookup b (seAppend bpImage tail) a) k ib3a (vkLookup tail a bpImage b bound) hit)
+
+# Only brFill's destination is fixed. The two other CALLs keep their
+# actual signed lookup results in the full, possibly nonempty context.
+def ubCanvas (gap : SeImage) (b : Nat) : Nat :=
+  ptRel ib24 ibef (add (ubPaint b) ib60) (seLookup b (seAppend (seAppend bpImage gap) ptImage))
+def ubRun (gap : SeImage) (b : Nat) : Nat :=
+  ptRel ib8a ibfc (add (ubPaint b) ibe2) (seLookup b (seAppend (seAppend bpImage gap) ptImage))
+
+theorem ubShift (gap : SeImage) (b : Nat) (end : Eq Nat (clEnd (seAppend bpImage gap) b) (ubPaint b))
+    (fit : PtFits (ubPaint b)) :
+    PtShift (clCount (seAppend bpImage gap)) (siCode (seLink b (seAppend (seAppend bpImage gap) ptImage)))
+      (ubCanvas gap b) ib3a (ubRun gap b) :=
+  let l := seAppend bpImage gap;
+  let image := seAppend l ptImage;
+  let d := seLookup b image;
+  let addr := encRel32 (add (ubPaint b) ib84) ibe8 ib8e ibff ibff;
+  let a := add b ibdb;
+  let call := trans Nat (d addr) (d a) ib3a (congr Nat Nat d addr a (ubTarget b fit)) (ubLookup gap b);
+  call (fun (j : Nat) => PtShift (clCount l) (siCode (seLink b image)) (ubCanvas gap b) j (ubRun gap b))
+    (rsCaller l b (ubPaint b) end fit)
+
+# Site 33 follows the five-byte CALL at site 32. Its physical address
+# depends only on the emitted bytes and requires no word-size bound.
+theorem ubLocal (p ca fi ru done skip loop fail : Nat) :
+    Eq Nat (siIp p (ptBlock ca fi ru done skip loop fail) ib21) (add p ib84) :=
+  refl Nat (add p ib84)
+
+theorem ubPost (p : Nat) (d : SpMap) : Eq Nat (siIp p (vgBlock p d) ib21) (add p ib84) :=
+  ubLocal p (ptRel ib24 ibef (add p ib60) d) (ptRel ibe8 ib8e (add p ib84) d)
+    (ptRel ib8a ibfc (add p ibe2) d) (d (swWord (add p ptDoneOff)))
+    (d (swWord (add p ibe2))) (d (ptBackIp p)) (d (swWord (add p ptFailOff)))
+
+theorem ubNext (gap : SeImage) (b : Nat) (end : Eq Nat (clEnd (seAppend bpImage gap) b) (ubPaint b)) :
+    Eq Nat (siIp b (seLink b (seAppend (seAppend bpImage gap) ptImage)) (add (clCount (seAppend bpImage gap)) ib21))
+      (add (ubPaint b) ib84) :=
+  let l := seAppend bpImage gap;
+  let d := seLookup b (seAppend l ptImage);
+  let p := ubPaint b;
+  let k := add (clCount l) ib21;
+  trans Nat (siIp b (seLink b (seAppend l ptImage)) k) (siIp p (vgBlock p d) ib21) (add p ib84)
+    (vgIp l b p end ib21 k (add_comm ib21 (clCount l))) (ubPost p d)

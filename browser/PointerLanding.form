@@ -1,0 +1,99 @@
+import PointerImage
+import PointerCall
+
+def pcRel (ip : Nat) : Nat := encRel32 ip ib24 ibfe ibff ibff
+def pcDelta : Nat := add ibdb (succ encRadix)
+
+# Split the quoted caller at the last generated boundary before the CALL.
+# Two four-byte argument loads precede the five-byte CALL in this tail.
+def pcBefore : SeImage := bmImage (rsTake pf_pp1_0 ib41) pf_dd1_0
+def pcTail : SeImage := bmImage pf_pp1_65 pf_dd1_65
+theorem pcView : Eq SeImage bpFill (seAppend pcBefore pcTail) := refl SeImage bpFill
+theorem pcPixelWidth : Eq Nat (siLength (seText bpPixel)) ibdb :=
+  congr NList Nat siLength (seText bpPixel) pf_text_brPixel_0 pf_bytes_brPixel_0
+theorem pcBeforeWidth : Eq Nat (siLength (seText pcBefore)) ibf4 := refl Nat ibf4
+
+# Advance both observations over one prefix. The address map d remains
+# that of the entire image and placing a site preserves its emitted bytes.
+def pcAt (d : SpMap) (P : SxSite -> Nat -> Prop) (l : SeImage) (b j : Nat) : Prop :=
+  let i := seResolve d l b;
+  P (siCode i j) (siIp b i (succ j))
+
+theorem pcSkip (r : SeImage) (d : SpMap) (P : SxSite -> Nat -> Prop) (j : Nat) :
+    forall (l : SeImage) (b : Nat), pcAt d P r (clEnd l b) j -> pcAt d P (seAppend l r) b (add j (clCount l)) :=
+  let Q := fun (l : SeImage) => forall (b : Nat),
+    pcAt d P r (clEnd l b) j -> pcAt d P (seAppend l r) b (add j (clCount l));
+  seInd Q (fun (b : Nat) (h : pcAt d P r b j) => h)
+    (fun (s : SeSite) (l : SeImage) (ih : Q l) (b : Nat) (h : pcAt d P r (clEnd (sePush s l) b) j) =>
+      let p := siCount b (seBytes s);
+      let z := seResolve d (seAppend l r) p;
+      let k := add j (clCount l);
+      symm NList (siBytes (sePlace p d s)) (seBytes s) (sePlacedBytes p d s)
+        (fun (x : NList) => P (siCode z k) (siIp (siCount b x) z (succ k))) (ih p h))
+
+theorem pcMove (d : SpMap) (P : SxSite -> Nat -> Prop) (l r : SeImage) (b j k n : Nat)
+    (count : Eq Nat (add j (clCount l)) k) (width : Eq Nat (siLength (seText l)) n)
+    (tail : pcAt d P r (add b n) j) : pcAt d P (seAppend l r) b k :=
+  let end := width (fun (x : Nat) => Eq Nat (clEnd l b) (add b x)) (clWidth l b);
+  count (pcAt d P (seAppend l r) b) (pcSkip r d P j l b
+    (symm Nat (clEnd l b) (add b n) end (fun (p : Nat) => pcAt d P r p j) tail))
+
+theorem pcCut (b : Nat) (d : SpMap) (P : SxSite -> Nat -> Prop)
+    (head : P (pcTo (d (pcRel (add b pcDelta)))) (add b pcDelta)) : pcAt d P bpImage b ib7d :=
+  let p := add b ibdb;
+  let tail := pcMove d P pcBefore pcTail p ib02 ib43 ibf4 (refl Nat ib43) pcBeforeWidth
+    (symm Nat (add p (succ encRadix)) (add b pcDelta) (add_assoc b ibdb (succ encRadix))
+      (fun (ip : Nat) => P (pcTo (d (pcRel ip))) ip) head);
+  pcMove d P bpPixel bpFill b ib43 ib7d ibdb (refl Nat ib7d) pcPixelWidth
+    (symm SeImage bpFill (seAppend pcBefore pcTail) pcView (fun (l : SeImage) => pcAt d P l p ib43) tail)
+
+theorem pcRaw (b : Nat) (d : SpMap) :
+    Eq SxSite (siCode (seResolve d bpImage b) ib7d) (pcTo (d (pcRel (add b pcDelta)))) :=
+  let site := pcTo (d (pcRel (add b pcDelta)));
+  pcCut b d (fun (s : SxSite) (ip : Nat) => Eq SxSite s site) (refl SxSite site)
+
+theorem pcReturnIp (b : Nat) (d : SpMap) :
+    Eq Nat (siIp b (seResolve d bpImage b) ib7e) (add b pcDelta) :=
+  pcCut b d (fun (s : SxSite) (ip : Nat) => Eq Nat ip (add b pcDelta)) (refl Nat (add b pcDelta))
+
+# 24 fe ff ff is -476. sgExact uses the fitted word and a natural
+# remainder, so subtraction really reaches b, including when b is zero.
+theorem pcSigned (ip : Nat) : Eq Nat (pcRel ip) (swSub ip pcDelta) :=
+  congr Nat Nat (swSub ip) (encMagnitude ib24 ibfe ibff ibff) pcDelta (refl Nat pcDelta)
+
+theorem pcTarget (b : Nat) (fits : Lt (add b pcDelta) swBase) :
+    Eq Nat (pcRel (add b pcDelta)) b :=
+  let ip := add b pcDelta;
+  trans Nat (pcRel ip) (swSub ip pcDelta) b (pcSigned ip) (sgExact ip fits pcDelta b (refl Nat ip))
+
+theorem pcLinked (b : Nat) (fits : Lt (add b pcDelta) swBase) :
+    Eq SxSite (siCode (seLink b bpImage) ib7d) pcCall :=
+  let d := seLookup b bpImage;
+  let addr := pcRel (add b pcDelta);
+  let dest := trans Nat (d addr) (d b) zero (congr Nat Nat d addr b (pcTarget b fits)) (clAtStart bpImage b);
+  dest (fun (i : Nat) => Eq SxSite (siCode (seLink b bpImage) ib7d) (pcTo i)) (pcRaw b d)
+
+theorem pcLoadedCall (m : SpMap) (b : Nat) (loaded : GbAt b bpText m)
+    (fits : Lt (add b (add ibdb (succ encRadix))) swBase) :
+    Eq SxSite (siCode (bpLoaded m b) ib7d) pcCall :=
+  symm SiImage (bpLoaded m b) (seLink b bpImage) (bpLoad m b loaded)
+    (fun (l : SiImage) => Eq SxSite (siCode l ib7d) pcCall) (pcLinked b fits)
+
+theorem pcLoadedReturnIp (m : SpMap) (b : Nat) (loaded : GbAt b bpText m) :
+    Eq Nat (siIp b (bpLoaded m b) ib7e) (add b (add ibdb (succ encRadix))) :=
+  symm SiImage (bpLoaded m b) (seLink b bpImage) (bpLoad m b loaded)
+    (fun (l : SiImage) => Eq Nat (siIp b l ib7e) (add b pcDelta)) (pcReturnIp b (seLookup b bpImage))
+
+# Both code and IP are projections of the same 171-site loaded image.
+theorem pcLoadedEnter (m : SpMap) (b : Nat) (loaded : GbAt b bpText m)
+    (fits : Lt (add b (add ibdb (succ encRadix))) swBase)
+    (raw : SpEval) (env : SpEnv) (chain : NList) (r u world : SpMap) :
+    Eq SpConfig (shFinal (spRun (siMachine b (bpLoaded m b) blPermit raw blQuiet env) one
+      (blAtSite chain ib7d r u world)))
+      (blAtSite (cons ib7e chain) zero (pcReg r) (pcMem r u (add b (add ibdb (succ encRadix)))) world) :=
+  let i := bpLoaded m b;
+  let s := siMachine b i blPermit raw blQuiet env;
+  pcLoadedReturnIp m b loaded
+    (fun (ip : Nat) => Eq SpConfig (shFinal (spRun s one (blAtSite chain ib7d r u world)))
+      (blAtSite (cons ib7e chain) zero (pcReg r) (pcMem r u ip) world))
+    (pcEnter (siCode i) (pcLoadedCall m b loaded fits) (siIp b i) (siRaw raw) env chain r u world)

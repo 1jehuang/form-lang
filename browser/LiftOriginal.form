@@ -1,0 +1,78 @@
+import LiftEffect
+
+# Only the clocks are indexed by the callee inputs. The observed history
+# starts before CALL, and clipping, source execution and the grid start on m.
+def UdOriginal (step : SpStep) (base : Nat) (ip : SpMap) (chain : NList) (r m world : SpMap) : Prop :=
+  let link := add base ib21;
+  let stack := cons link chain;
+  let a := ucRegs r;
+  let u := ucMem r m (ip link);
+  let after := ucAfter step base chain r m world;
+  let stop := fun (n : Nat) => UdDone stack r m world (after n);
+  let source := CjSource r m;
+  forall (Q : Prop), (Eq Nat (cxW r m) zero -> source m -> stop (cjZeroN a u) -> Q) ->
+    (Lt zero (cxW r m) -> Le (cxBottom r m) (cxY r m) -> source m -> stop (cjShortN a u) -> Q) ->
+    (forall (n k : Nat), Eq Nat (cxW r m) (succ n) -> Eq Nat (cxBottom r m) (add (cxY r m) (succ k)) ->
+      source (cjGrid r m (succ n) (succ k)) -> UdWritten stack r m world (succ n) (succ k)
+        (after (cjPaintN a u (succ n) (succ k))) -> Q) -> Q
+
+theorem udOriginal (step : SpStep) (base : Nat) (ip : SpMap) (chain : NList) (r m world : SpMap)
+    (safe : UcSafe r m) (run : UcRun step base ip chain r m world) : UdOriginal step base ip chain r m world :=
+  let link := add base ib21;
+  let stack := cons link chain;
+  let ret := ip link;
+  let a := ucRegs r;
+  let u := ucMem r m ret;
+  let after := ucAfter step base chain r m world;
+  let final := cjFinal step stack a u world;
+  let stop := fun (n : Nat) => UdDone stack r m world (after n);
+  let done := fun (n : Nat) => CjDone stack a u world (final n);
+  let source := CjSource r m;
+  let pushed := CjSource a u;
+  let d := r four;
+  let x := r three;
+  let y := r two;
+  let w := r one;
+  let h := r five;
+  let c := r six;
+  let width := cxWidth r m;
+  let height := cxHeight r m;
+  let pixels := cxPixels r m;
+  let field := CjField a;
+  let result := UdOriginal step base ip chain r m world;
+  safe result (fun (bytes : BlBytes m) (words : CjWords r) (room : Le ibd0 (r seven))
+      (dw : UcApart r ib48) (ds : UcApart r ib78) (dh : UcApart r ib50) (dp : UcApart r ib90)
+      (fw : field ib48) (fs : field ib78) (fh : field ib50) (fp : field ib90)
+      (live : Lt zero pixels) (span : Lt (add pixels (fvSize width height)) swBase)
+      (view : Lt (add (cxScroll r m) height) swBase) (rgb : PxRGB c)
+      (space : FvSpace (ceBase a) pixels width height) (clear : FvClear pixels width height (a seven)) =>
+    let read := udReads r m ret dw ds dh dp;
+    let cols := fun (P : Nat -> Prop) => read (fun (b s t p : Nat) => P (csWidth b x w));
+    let rows := fun (P : Nat -> Nat -> Prop) => read (fun (b s t p : Nat) => P (csBottom t s y h) (csLine s y));
+    let values := fun (P : CjData) => read (fun (b s t p : Nat) => P p b t s x (csLine s y) c);
+    run result (fun (trace : forall (i : Nat), Eq SpConfig (after i) (final i)) (full : CjFull step stack a u world) =>
+      let back := fun (i : Nat) => symm SpConfig (after i) (final i) (trace i);
+      let skip := fun (i : Nat) (ok : done i) =>
+        back i (UdDone stack r m world) (udDone stack r m world ret (final i) ok);
+      fun (Q : Prop) (empty : Eq Nat (cxW r m) zero -> source m -> stop (cjZeroN a u) -> Q)
+          (short : Lt zero (cxW r m) -> Le (cxBottom r m) (cxY r m) -> source m -> stop (cjShortN a u) -> Q)
+          (paint : forall (n k : Nat), Eq Nat (cxW r m) (succ n) -> Eq Nat (cxBottom r m) (add (cxY r m) (succ k)) ->
+            source (cjGrid r m (succ n) (succ k)) -> UdWritten stack r m world (succ n) (succ k)
+              (after (cjPaintN a u (succ n) (succ k))) -> Q) =>
+        full Q (fun (off : Eq Nat (cxW a u) zero) (src : pushed u) (ok : done (cjZeroN a u)) =>
+          let count := cols (fun (v : Nat) => Eq Nat v zero) off;
+          empty count (cyZero d x y w h c m count) (skip (cjZeroN a u) ok))
+        (fun (pos : Lt zero (cxW a u)) (gone : Le (cxBottom a u) (cxY a u)) (src : pushed u) (ok : done (cjShortN a u)) =>
+          let count := cols (Lt zero) pos;
+          let limit := rows Le gone;
+          short count limit (cyShort d x y w h c m count limit) (skip (cjShortN a u) ok))
+        (fun (n k : Nat) (wide : Eq Nat (cxW a u) (succ n)) (tall : Eq Nat (cxBottom a u) (add (cxY a u) (succ k)))
+            (src : pushed (cjGrid a u (succ n) (succ k))) (ok : CjWritten stack a u world (succ n) (succ k)
+              (final (cjPaintN a u (succ n) (succ k)))) =>
+          let count := cols (fun (v : Nat) => Eq Nat v (succ n)) wide;
+          let limit := rows (fun (b t : Nat) => Eq Nat b (add t (succ k))) tall;
+          let i := cjPaintN a u (succ n) (succ k);
+          let old := values (CjPaint stack a u world (succ n) (succ k) (final i)) ok;
+          paint n k count limit (cyPainted d x y w h c m n k live span view count limit)
+            (back i (UdWritten stack r m world (succ n) (succ k))
+              (udWritten stack r m world ret (succ n) (succ k) (final i) old)))))

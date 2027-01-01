@@ -6,6 +6,7 @@ source slice, ELF placement and quotation are trusted adapters. Runs use
 immutable instruction fetch, permitted accesses and no interrupts. They
 are not loader or CPU theorems. The full fill job starts at the prologue,
 executes both clipping axes as needed and reaches the actual outer RET.
+The linked fill job starts one step earlier at the CALL in brPaint.
 Paint executes the real canvas CALL up to the first comparison or the
 white return and fill argument reloads. Its post-fill dispatch either
 returns after skipping the list or reaches the first visible draw. The
@@ -18,7 +19,7 @@ import re
 import subprocess
 import tempfile
 
-from . import machine_proof as machine, proof_slice, proof_sources
+from . import interval_proof, machine_proof as machine, proof_slice, proof_sources
 
 require = machine.require
 # Additional proof closure. Machine.form and its imports are already pinned
@@ -39,6 +40,10 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'ClipGuard', 'ClipSource', 'ClipRange', 'ClipReflect', 'ClipMemory', 'ClipArgs', 'ClipSpills',
           'ClipAmounts', 'ClipView', 'ClipRun', 'ClipWidth', 'ClipHeight', 'ClipFinish', 'ClipStack',
           'ClipDone', 'ClipBridge', 'ClipOutput', 'ClipUse', 'ClipRoute', 'ClipPositive', 'ClipFull',
+          'PointerLanding', 'PointerImage', 'PairWindow', 'PairBounds', 'IntervalSizes', 'IntervalWidth',
+          'IntervalProof', 'LiftWidth', 'TagWidth', 'LiftSites', 'LiftBranches', 'LiftPlacement', 'LiftPack',
+          'SpanEnd', 'LiftLanding', 'LiftSpan', 'LiftRegs', 'LiftHook', 'LiftKit', 'LiftPush', 'LiftResident', 'LiftTrace', 'LiftCall',
+          'LiftPaint', 'LiftUse', 'LiftPositive', 'LiftFull', 'LiftResult', 'LiftEffect', 'LiftOriginal', 'LiftAgreement',
           'PaintSites', 'PaintPlacement', 'PaintSetup', 'PaintArgs', 'PaintHomes', 'PaintStart', 'PaintReady',
           'PaintReflect', 'PaintInvoke', 'PaintAgreement', 'PaintWalk', 'PaintSeek', 'PaintCount', 'PaintExit',
           'PaintCull', 'PaintNext', 'PaintFrame', 'PaintStop', 'PaintAdvance', 'PaintVisit', 'PaintLoop',
@@ -63,7 +68,7 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'PointerState', 'PointerFrame', 'PointerKeep', 'PointerResume', 'PointerProduct', 'PointerVertical',
           'PointerGuards', 'PointerChoice', 'PointerLoaded', 'PointerResult',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = '52f896e1505a1c12b5c092049aa7af05c4ac1d03fa91bf81993550cfd89a2cc4'
+PIN = '128ec1693b39a24ced9a47f6e2627d0088250f8fe4866755c30778bea17e3035'
 
 
 # This is the transitive rfOverlay inventory in approved declaration order.
@@ -523,6 +528,59 @@ def _names(work, source, profile, procs):
                (*image, *NAME_SITES, *NAME_STEPS, *NAME_SOURCE))
 
 
+def _between(procs, first, last):
+    ends = [(i, p.name) for i, p in enumerate(procs) if p.name in (first, last)]
+    require([name for _, name in ends] == [first, last], f'changed {first} to {last} interval')
+    return procs[ends[0][0]+1:ends[1][0]]
+
+
+def _fill_gap(work, procs):
+    before = _between(procs, 'brFill', 'brCanvas')
+    canvas = _interval(procs, ['brCanvas'])
+    rest = _between(procs, 'brCanvas', 'brPaint')
+    require((len(before), len(rest)) == (74, 8), 'changed fill gap inventory')
+    return interval_proof.quote(work, 'FillGap', (('Before', before), ('Canvas', canvas), ('Rest', rest)))
+
+
+def _name_gap(work, procs):
+    names = _between(procs, 'brEq', 'brCanvas')
+    require(len(names) == 113, 'changed comparison gap inventory')
+    return interval_proof.quote(work, 'NameGap', (('Names', names),))
+
+
+# These jobs use the same frames, assembly fields and RX as machine.check.
+# Each one reassembles the whole intervening interval before checking its
+# width in Form. Neither the caller nor the linker relies on a fake pad.
+GAP_STEPS = ('uiLead', 'vxByteWidth', 'vxDigitJoin', 'vxCarry', 'uiPart', 'uiLive', 'uiJoin', 'uiWidth', 'uiPositive')
+FILL_SPAN = ('verifiedCanvas', 'ugSame', 'ugLive', 'ugPrefix', 'ugTail', 'ugWidth', 'fillGapWidth')
+
+
+def _intervals(work, procs):
+    fill = _fill_gap(work, procs)
+    _linked(work, 'LiftWidth', (*fill, *GAP_STEPS, *FILL_SPAN))
+    names = _name_gap(work, procs)
+    _linked(work, 'TagWidth', (*names, *GAP_STEPS, 'tagGapWidth'))
+
+
+LIFT_SITES = ('verifiedPixelFill', 'verifiedPaint', 'bpReads', 'ptReads', 'pcLinked', 'pmPack', 'pmReturnFit',
+              'ckPlaced', 'uaTail', 'uaLayout', 'uaBind', 'uaResolved', 'uaPrefix', 'uaReturn', 'uaMove',
+              'uaPack', 'ubMagnitude', 'ubTarget', 'ubEntry', 'ubLookup', 'ubShift', 'ubNext', 'ubPair',
+              'ubFillWidth', 'ubDistance', 'ubEnd', 'ucLoad', 'ucBind', 'ucLinked', 'ucResident')
+LIFT_STEPS = ('pcEnter', 'pnRun', 'pmStart', 'pmDeliver', 'pmDuration', 'fvRun', 'cjPaint', 'cjRoute',
+              'cyZero', 'cyShort', 'cyPainted', 'uaPointer', 'uaPaint', 'uaUse', 'uaCut', 'uaPositive', 'uaFull',
+              'ucWords', 'ucInputs', 'ucJump', 'paintCalledFill', 'udReads', 'udDone', 'udWritten', 'udOriginal',
+              'paintFillAgreement')
+
+
+def _lift(work, source, profile):
+    # ucResident derives UcSites for the RAM-decoded endpoints and any
+    # gap of the proved width. The complete source and instruction run
+    # consumes just these sites, not a result or an intermediate state.
+    rows = _raster_rows(source, profile)
+    _projected(work, 'FillPlacementRun', 'LiftResident', rows, LIFT_SITES)
+    _projected(work, 'FillCallerRun', 'LiftAgreement', rows, LIFT_STEPS)
+
+
 def _overlay_image(work, procs):
     starts = [i for i, p in enumerate(procs) if p.name == 'rfOverlay']
     require(len(starts) == 1, 'missing or repeated rfOverlay')
@@ -580,3 +638,5 @@ def check(work, source, pin, procs):
     _canvas(work, source, profile, procs)
     _draw(work, source, profile, procs)
     _names(work, source, profile, procs)
+    _intervals(work, procs)
+    _lift(work, source, profile)
