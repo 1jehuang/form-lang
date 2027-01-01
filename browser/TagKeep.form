@@ -1,0 +1,52 @@
+import TagPush
+
+# Read the byte at the machine's wrapped address after both the canvas
+# spills and the CALL. No byte agreement is required at an unread pointer.
+theorem wjRead (fp : Nat) (m u : SpMap) (frame : WiFrame fp m u) (ret p : Nat) (safe : WiClear fp p) :
+    Eq Nat (vnByte (wiPut fp u ib48 ret) p) (vnByte m p) :=
+  let q := swAdd p zero;
+  let same := srStore_outside u q eight (swSub fp ib48) ret (safe ib48 decide);
+  congr Nat Nat (add zero) (wiPut fp u ib48 ret q) (m q)
+    (trans Nat (wiPut fp u ib48 ret q) (u q) (m q) same (frame q safe))
+
+# Transport the actual finite walk without changing its length or result.
+# Rewrite only the two visited bytes at each handler, not the whole maps.
+theorem wjWalk (old new : VnSafe) (m t : SpMap) (carry : forall (p : Nat), old p -> new p)
+    (read : forall (p : Nat), old p -> Eq Nat (vnByte t p) (vnByte m p)) (a b k value : Nat)
+    (walk : VnWalk old m a b k value) : VnWalk new t a b k value :=
+  let byte := vnByte t;
+  let lift := fun (x y : Nat) (sx : old x) (sy : old y) (C : Nat -> Nat -> Prop) (h : C (byte x) (byte y)) =>
+    read x sx (fun (v : Nat) => C v (vnByte m y)) (read y sy (C (byte x)) h);
+  fun (P : Nat -> Nat -> Nat -> Nat -> Prop)
+      (done : forall (x y : Nat), new x -> new y -> Eq Nat (byte x) zero -> Eq Nat (byte y) zero -> P x y zero one)
+      (miss : forall (x y : Nat), new x -> new y -> Not (Eq Nat (byte x) (byte y)) -> P x y zero zero)
+      (again : forall (x y i v : Nat), new x -> new y -> Eq Nat (byte x) (byte y) -> Not (Eq Nat (byte x) zero) ->
+        P (vnNext x) (vnNext y) i v -> P x y (succ i) v) =>
+    walk P
+      (fun (x y : Nat) (sx : old x) (sy : old y) => lift x y sx sy
+        (fun (u w : Nat) => Eq Nat u zero -> Eq Nat w zero -> P x y zero one)
+        (done x y (carry x sx) (carry y sy)))
+      (fun (x y : Nat) (sx : old x) (sy : old y) => lift x y sx sy
+        (fun (u w : Nat) => Not (Eq Nat u w) -> P x y zero zero)
+        (miss x y (carry x sx) (carry y sy)))
+      (fun (x y i v : Nat) (sx : old x) (sy : old y) => lift x y sx sy
+        (fun (u w : Nat) => Eq Nat u w -> Not (Eq Nat u zero) -> P (vnNext x) (vnNext y) i v -> P x y (succ i) v)
+        (again x y i v (carry x sx) (carry y sy)))
+
+# Either null exit passes through without invoking the byte transport.
+theorem wjTrace (fp : Nat) (room : WiRoom fp) (m a u : SpMap) (frame : WiFrame fp m u) (ret n v : Nat)
+    (trace : VnExact (WiClear fp) m (a four) (a three) n v) :
+    VnExact (VsClear (wjRegs fp a)) (wiPut fp u ib48 ret) (a four) (a three) n v :=
+  let safe := VsClear (wjRegs fp a);
+  let mem := wiPut fp u ib48 ret;
+  let carry := fun (p : Nat) (ok : WiClear fp p) => wjOutside fp room a (swAdd p zero)
+    (fun (i : Nat) (lo : Le ib48 i) (hi : Le i ibb0) => ok i hi);
+  let move := wjWalk (WiClear fp) safe m mem carry (wjRead fp m u frame ret) (a four) (a three);
+  let x := a four;
+  let y := a three;
+  fun (P : Nat -> Nat -> Prop) (first : Eq Nat x zero -> P ib0d zero)
+      (second : Not (Eq Nat x zero) -> Eq Nat y zero -> P ib11 zero)
+      (scan : forall (k w : Nat), Not (Eq Nat x zero) -> Not (Eq Nat y zero) -> VnWalk safe mem x y k w ->
+        P (add (add three (vnSteps k)) ib0e) w) =>
+    trace P first second (fun (k w : Nat) (nx : Not (Eq Nat x zero)) (ny : Not (Eq Nat y zero))
+      (walk : VnWalk (WiClear fp) m x y k w) => scan k w nx ny (move k w walk))

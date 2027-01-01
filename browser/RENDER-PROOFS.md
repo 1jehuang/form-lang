@@ -839,6 +839,66 @@ that a particular caller supplied a terminated literal or connect the
 Canvas CALL by itself. Controls change both code and RX operands, reapprove
 wrong bodies and flows, and challenge the read address, links and clocks.
 
+### Canvas: full loaded search and both returns
+
+[canvasNamedSearch](TagLoaded.form) starts at `brCanvas` entry. It executes
+**any finite node count**, not just the first tag. It checks the actual
+reflected Canvas, equality and comparison procedures against one machine
+history. The closed source job includes `brFold`, which exact comparison
+never executes. Independent jobs still check all 31 Paint procedures.
+
+[tagResident](TagResident.form) decodes the adjacent comparison pair and
+Canvas from the same input RAM, with the [35,797-byte interval](TagWidth.form)
+between them. Both CALLs land at ordinal 57 in the prefix. Their return
+addresses are Canvas entry + 90 and + 134. The nested comparison resumes
+at comparison entry + 263. The five internal edges, both LEAs and all
+three return words use this same linked image. The literal job quotes the
+approved `bpHtml` and `bpBody` declarations. [wxSafe](TagLiteral.form)
+derives the terminating reads from the resident five-byte strings and
+word bounds, including the fourth advance. The adapter independently
+checks the executable's literal bytes, symbols and relocations.
+
+[wqBound](TagBound.form) constructs a [walk](TagWalk.form) by induction
+on count and on the terminated keys. Neither the caller nor a callback
+chooses a match, a color, a stopping index or a duration. [wrSource](TagMeaning.form)
+uses that walk to run the original reflected loop and test cuts.
+[wsLoop](TagLoop.form) carries the changed stack RAM over each backedge.
+[wsRun](TagRun.form) includes all ten prologue instructions and the real
+LEAVE and RET. [tagAgreement](TagMatch.form) proves the same color in RAX
+and at the source return, at most `0xffffff`. RBP is restored, RSP advances
+by eight, the world is unchanged, and returned byte RAM agrees outside
+the caller-private comparison and Canvas stack region. The source map
+is unchanged. An internal return checks the physical word. A top-level
+return stops at local site 57 (white) or 60 (found).
+
+Exact instruction counts from the loop head are additive:
+
+| Stage | Steps |
+| --- | ---: |
+| Zero count, through white RET | 7 |
+| Live count through first argument reload | 11 |
+| HTML hit, to color test | `E₁ + 5` |
+| HTML miss, to color test or double miss | `E₁ + 9 + E₂ + 5` |
+| Matching tag, fill ≤ `0xffffff`, through found RET | 10 |
+| Matching tag with larger fill, to advance | 7 |
+| Advance including the backedge, after rejection or double miss | 11 |
+
+Each E includes the CALL plus the corresponding `brEq` count above.
+A miss on both tags never loads the fill. The first acceptable matched
+fill wins. Otherwise the cursor advances by 512 in word arithmetic and
+the count decreases by one. The zero-count fallback is white.
+
+Bounds and exclusions are explicit: [VdEntry](CanvasStart.form), 184 bytes
+below entry RSP, the incoming link for a nested return, bounded resident
+text and keys, and [disjointness](TagLimit.form) for the two fields and
+candidate name bytes through index four at each original node. The
+more general `canvasLoadedSearch` accepts other bounded terminated keys.
+Neither result by itself connects a nonempty search to its caller's Fill,
+proves the loader, or settles arbitrary aliasing. Controls reapprove
+wrong calls and color tests, change operands with matching RX, and
+challenge literal bytes, stack links, returned values, source count and
+the nested CALL duration.
+
 ## Concrete documents, every pixel
 
 Before publication [document_proof.py](document_proof.py) starts the same

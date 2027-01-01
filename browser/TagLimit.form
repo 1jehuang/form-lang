@@ -1,0 +1,62 @@
+import TagWalk
+import NameBound
+import NameBits
+
+# The end index includes the key's terminator. There is no premise about
+# which earlier byte (if any) will stop either comparison.
+def WqTerm (fp : Nat) (m : SpMap) (key n : Nat) : Prop :=
+  forall (Q : Prop), (VnThrough (WiClear fp) key n -> Eq Nat (vnByte m (vnIter n key)) zero -> Q) -> Q
+
+# Use word-sized cursor arithmetic at every step, including after wrap.
+def wqIter : Nat -> Nat -> Nat :=
+  natRec (fun (i : Nat) => Nat -> Nat) (fun (p : Nat) => p)
+    (fun (i : Nat) (rest : Nat -> Nat) (p : Nat) => rest (wqNext p))
+
+def WqHere (fp : Nat) (m : SpMap) (a h b : Nat) : Prop :=
+  let through := VnThrough (WiClear fp) (wqTag a m);
+  forall (Q : Prop), (WiField fp (swAdd a zero) -> WiField fp (swAdd a ib58) -> through h -> through b -> Q) -> Q
+
+def WqRange (fp : Nat) (m : SpMap) (p n h b : Nat) : Prop :=
+  forall (i : Nat), Lt i n -> WqHere fp m (wqIter i p) h b
+
+def WqSafe (fp : Nat) (m : SpMap) (html body p n h b : Nat) : Prop :=
+  forall (Q : Prop), (WqTerm fp m html h -> WqTerm fp m body b -> WqRange fp m p n h b -> Q) -> Q
+
+# vnBound supplies the duration and the exact comparison on original RAM.
+# Split its value using vnBit, transporting that same trace in both cases.
+theorem wqTest (fp : Nat) (m : SpMap) (tag key n : Nat)
+    (left : VnThrough (WiClear fp) tag n) (right : WqTerm fp m key n) :
+    forall (Q : Prop), (forall (k : Nat), VnExact (WiClear fp) m tag key k one -> Q) ->
+      (forall (k : Nat), VnExact (WiClear fp) m tag key k zero -> Q) -> Q :=
+  let safe := WiClear fp;
+  let name := VnExact safe m tag key;
+  fun (Q : Prop) (hit : forall (k : Nat), name k one -> Q) (miss : forall (k : Nat), name k zero -> Q) =>
+    right Q (fun (ok : VnThrough safe key n) (end : Eq Nat (vnByte m (vnIter n key)) zero) =>
+      vnBound safe m tag key n left ok end Q (fun (k v : Nat) (trace : name k v) =>
+        vnBit safe m tag key k v trace Q
+          (fun (z : Eq Nat v zero) => miss k (z (name k) trace))
+          (fun (o : Eq Nat v one) => hit k (o (name k) trace))))
+
+# Only an HTML miss starts the body comparison. Each constructor records
+# precisely the call costs for the comparisons that were actually made.
+theorem wqKeys (fp : Nat) (m : SpMap) (html body p h b : Nat)
+    (first : WqTerm fp m html h) (second : WqTerm fp m body b)
+    (left : VnThrough (WiClear fp) (wqTag p m) h) (right : VnThrough (WiClear fp) (wqTag p m) b) :
+    forall (Q : Prop), (forall (k : Nat), WqKeys fp m html body p yes k -> Q) ->
+      (forall (k : Nat), WqKeys fp m html body p no k -> Q) -> Q :=
+  let tag := wqTag p m;
+  let name := VnExact (WiClear fp) m tag;
+  let keys := WqKeys fp m html body p;
+  let pred := Bit -> Nat -> Prop;
+  let single := fun (P : pred) => forall (i : Nat), name html i one -> P yes (wqOne i);
+  let pair := fun (P : pred) (v : Nat) (test : Bit) => forall (i j : Nat),
+    name html i zero -> name body j v -> P test (wqBoth i j);
+  fun (Q : Prop) (hit : forall (k : Nat), keys yes k -> Q) (miss : forall (k : Nat), keys no k -> Q) =>
+    wqTest fp m tag html h left first Q
+      (fun (i : Nat) (ok : name html i one) => hit (wqOne i)
+        (fun (P : pred) (x : single P) (y : pair P one yes) (z : pair P zero no) => x i ok))
+      (fun (i : Nat) (bad : name html i zero) => wqTest fp m tag body b right second Q
+        (fun (j : Nat) (ok : name body j one) => hit (wqBoth i j)
+          (fun (P : pred) (x : single P) (y : pair P one yes) (z : pair P zero no) => y i j bad ok))
+        (fun (j : Nat) (diff : name body j zero) => miss (wqBoth i j)
+          (fun (P : pred) (x : single P) (y : pair P one yes) (z : pair P zero no) => z i j bad diff)))

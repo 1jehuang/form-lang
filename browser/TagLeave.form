@@ -1,0 +1,60 @@
+import TagExit
+import CanvasWhite
+
+# The physical link is above all possible frame writes, including the
+# saved RBP and both nested frames. Recover it from the input map only.
+theorem wpWord (fp : Nat) (room : WiRoom fp) (m u : SpMap) (frame : WiFrame fp m u) :
+    Eq Nat (srLoad u (swAdd fp eight) eight) (srLoad m (swAdd fp eight) eight) :=
+  let deep := @and_left (Le ibb0 fp) (Lt (add fp eight) swBase) room;
+  let fit := @and_right (Le ibb0 fp) (Lt (add fp eight) swBase) room;
+  let top := add fp eight;
+  symm Nat (swAdd fp eight) top (arWord top fit)
+    (fun (a : Nat) => Eq Nat (srLoad u a eight) (srLoad m a eight))
+    (bdLocal u m top eight (fun (j : Nat) (byte : Lt j eight) => frame (add top j)
+      (fun (i : Nat) (hi : Le i ibb0) => sgAbove fp i (le_trans i ibb0 fp hi deep) fit j byte)))
+
+# Use the real shifted RET ordinal. An empty chain stops there, and a
+# nonempty chain resumes only after checking the word exposed by LEAVE.
+theorem wpReturn (pc : Nat) (chain : NList) (r u world ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (fp : Nat) (m : SpMap) (room : WiRoom fp) (bp : Eq Nat (r eight) fp) (frame : WiFrame fp m u)
+    (link : VdLink chain ip (swAdd fp eight) m) :
+    Eq SpConfig (blHead chain pc (vdLeave r u) u world ip raw env vcT57) (wiEnd chain pc (vdPop r u) u world) :=
+  let top := swAdd fp eight;
+  let actual := srLoad u (swAdd (r eight) eight) eight;
+  let word := symm Nat (r eight) fp bp
+    (fun (x : Nat) => Eq Nat (srLoad u (swAdd x eight) eight) (srLoad m top eight)) (wpWord fp room m u frame);
+  let end := fun (l : NList) => wiEnd l pc (vdPop r u) u world;
+  let P := fun (l : NList) => VdLink l ip top m ->
+    Eq SpConfig (blHead l pc (vdLeave r u) u world ip raw env vcT57) (end l);
+  siListInd P (fun (h : Truth) => refl SpConfig (end nil))
+    (fun (next : Nat) (tail : NList) (ih : P tail) (h : Eq Nat (srLoad m top eight) (ip next)) =>
+      ueCheck pc next tail r u world ip raw env yes (beq_complete (ip next) actual
+        (symm Nat actual (ip next) (trans Nat actual (srLoad m top eight) (ip next) word h)))) chain link
+
+# Both paths share LEAVE and RET. Their machine registers are the actual
+# updates to r, with the restored RBP read from the current stack map u.
+theorem wpLeave (base : Nat) (code : SxCode) (pc : Nat)
+    (leave : Eq SxSite (code (add base pc)) vcT56) (ret : Eq SxSite (code (succ (add base pc))) vcT57)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (fp saved : Nat) (m world : SpMap)
+    (p n : Nat) (room : WiRoom fp) (link : VdLink chain ip (swAdd fp eight) m)
+    (r u : SpMap) (bp : Eq Nat (r eight) fp) (live : WiLive fp saved m u p n) (v : Nat) (rax : Eq Nat (r zero) v) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (WiExit base chain fp saved m world (succ pc) v)
+      two (blAtSite chain (add base pc) r u world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let post := WiExit base chain fp saved m world (succ pc) v;
+  let j := add base pc;
+  let c0 := blAtSite chain j r u world;
+  let c1 := blAtSite chain (succ j) (vdLeave r u) u world;
+  let out := vdPop r u;
+  let end := wiEnd chain (succ j) out u world;
+  live (BlAfter step post two c0) (fun (bytes : BlBytes u) (frame : WiFrame fp m u) (push : Eq Nat (srLoad u fp eight) saved)
+      (ptr : Eq Nat (wiHome fp u ib10) p) (len : Eq Nat (wiHome fp u ib18) n) =>
+    let e0 := blPeek chain code j r u world ip raw env vcT56 c1 leave (refl SpConfig c1);
+    let e1 := blPeek chain code (succ j) (vdLeave r u) u world ip raw env vcT57 end ret
+      (wpReturn (succ j) chain r u world ip raw env fp m room bp frame link);
+    let rbp := symm Nat (r eight) fp bp (fun (x : Nat) => Eq Nat (srLoad u x eight) saved) push;
+    let rsp := congr Nat Nat (fun (x : Nat) => swAdd (swAdd x eight) eight) (r eight) fp bp;
+    have done : post end := fun (Q : Prop) (give : forall (a t : SpMap), Eq SpConfig end (wiEnd chain (succ j) a t world) ->
+        Eq Nat (a zero) v -> Eq Nat (a eight) saved -> Eq Nat (a seven) (swAdd (swAdd fp eight) eight) ->
+        BlBytes t -> WiFrame fp m t -> Q) => give out u (refl SpConfig end) rax rbp rsp bytes frame;
+    blStep step post one c0 c1 e0 (blStep step post zero c1 end e1 done))

@@ -28,6 +28,7 @@ LIFT_SITES_PIN = '8ff060ffd28a8d5d90978d75c44dee6b07eacb149aea0e7fccb344e06ea681
 LIFT_PIN = '869e03eb71468b20e0d6c2e3505b1d0e7a22af3b30a93e358ebcb40507912037'
 WHITE_SITES_PIN = '553ad266bb54ccea94c648e47a20e73688e7efb70d99267dd6c1101799580363'
 WHITE_START_PIN = '0e31ec7230d6fc39f5c74f3429e89d0bf385c8ffbccb9a312a506dee651403e2'
+SEARCH_PIN = '5cfc9aa95b60d8c829984024cfa541dcba2c0390aee2995ddb354f0f29d70c4e'
 WHOLE = {'Machine', 'Native', 'Equality', 'TsoLogic'}
 DECL = re.compile(rb'^(?:def|theorem) (\w+)\b', re.M)
 
@@ -101,7 +102,8 @@ def stage(work, entry, dest):
                 'DrawLoaded': DRAW_PIN, 'DrawFirst': FIRST_PIN, 'DrawResident': DRAW_PAIR_PIN,
                 'NameLoaded': NAME_PIN, 'LiftWidth': FILL_GAP_PIN, 'TagWidth': NAME_GAP_PIN,
                 'LiftResident': LIFT_SITES_PIN, 'LiftAgreement': LIFT_PIN,
-                'LiftLinked': WHITE_SITES_PIN, 'LiftBegin': WHITE_START_PIN, 'LiftFrom': LIFT_PIN}.get(entry)
+                'LiftLinked': WHITE_SITES_PIN, 'LiftBegin': WHITE_START_PIN, 'LiftFrom': LIFT_PIN,
+                'TagLoaded': SEARCH_PIN}.get(entry)
     machine.require(reviewed is not None, 'unknown joined proof root')
     machine.require(_digest({name: files[name] for name in library}) == reviewed,
                     'joined machine projection differs from review')

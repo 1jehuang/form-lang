@@ -1,0 +1,46 @@
+import TagLimit
+import JobTagKeys
+
+# The five quoted .rodata bytes of each source string, including NUL.
+theorem wxHtmlBytes : Eq NList wxHtml (ic68 (ic74 (ic6d (ic6c (ic00 nil))))) := refl NList wxHtml
+theorem wxBodyBytes : Eq NList wxBody (ic62 (ic6f (ic64 (ic79 (ic00 nil))))) := refl NList wxBody
+
+# Each vnNext is a machine-word increment. A bound on the last address
+# bounds the first increment and, after shifting the base, the whole tail.
+theorem wxIter (n : Nat) : forall (p : Nat), Lt (add p n) swBase -> Eq Nat (vnIter n p) (add p n) :=
+  let P := fun (i : Nat) => forall (p : Nat), Lt (add p i) swBase -> Eq Nat (vnIter i p) (add p i);
+  natInd P
+    (fun (p : Nat) (fit : Lt p swBase) => eq_refl p)
+    (fun (i : Nat) (ih : P i) (p : Nat) (fit : Lt (add p (succ i)) swBase) =>
+      let shift := succ_add i p;
+      let rest := symm Nat (add (succ p) i) (succ (add p i)) shift (fun (x : Nat) => Lt x swBase) fit;
+      let first := le_trans (succ (succ p)) (succ (add (succ p) i)) swBase (le_add_r (succ p) i) rest;
+      trans Nat (vnIter i (vnNext p)) (vnIter i (succ p)) (succ (add p i))
+        (congr Nat Nat (vnIter i) (vnNext p) (succ p) (arPlus p one first))
+        (trans Nat (vnIter i (succ p)) (add (succ p) i) (succ (add p i)) (ih (succ p) rest) shift)) n
+
+# vnByte applies swAdd again, with displacement zero. At width one,
+# srLoad is add zero (m a), with no need to evaluate the word modulus.
+theorem wxRead (m : SpMap) (p i : Nat) (fit : Lt (add p i) swBase) :
+    Eq Nat (vnByte m (vnIter i p)) (m (add p i)) :=
+  let a := add p i;
+  let load := fun (x : Nat) => srLoad m x one;
+  trans Nat (vnByte m (vnIter i p)) (vnByte m a) (m a)
+    (congr Nat Nat (vnByte m) (vnIter i p) a (wxIter i p fit))
+    (trans Nat (vnByte m a) (load a) (m a)
+      (congr Nat Nat load (swAdd a zero) a (arPlus a zero fit)) (zero_add (m a)))
+
+theorem wxTerm (fp : Nat) (m : SpMap) (key : Nat) (fit : Lt (add key four) swBase)
+    (clear : VnThrough (WiClear fp) key four) (last : Eq Nat (m (add key four)) zero) : WqTerm fp m key four :=
+  fun (Q : Prop) (use : VnThrough (WiClear fp) key four -> Eq Nat (vnByte m (vnIter four key)) zero -> Q) =>
+    use clear (trans Nat (vnByte m (vnIter four key)) (m (add key four)) zero (wxRead m key four fit) last)
+
+theorem wxSafe (fp : Nat) (m : SpMap) (html body p n : Nat)
+    (hx : GbAt html wxHtml m) (bx : GbAt body wxBody m)
+    (hf : Lt (add html four) swBase) (bf : Lt (add body four) swBase)
+    (ha : VnThrough (WiClear fp) html four) (ba : VnThrough (WiClear fp) body four)
+    (nodes : WqRange fp m p n four four) : WqSafe fp m html body p n four four :=
+  let last := fun (xs : NList) => gfHead (gfTail (gfTail (gfTail (gfTail xs))));
+  fun (Q : Prop) (use : WqTerm fp m html four -> WqTerm fp m body four -> WqRange fp m p n four four -> Q) =>
+    use (wxTerm fp m html hf ha (congr NList Nat last (gbRead html five m) wxHtml hx))
+      (wxTerm fp m body bf ba (congr NList Nat last (gbRead body five m) wxBody bx)) nodes

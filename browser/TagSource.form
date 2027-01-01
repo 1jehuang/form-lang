@@ -1,0 +1,84 @@
+import TagReflect
+
+# The cut rules work for any cursor and remaining count, not just for the
+# first node. On a live node, feed brEq's actual result into its return
+# continuation. No evidence about the body string is needed on an html hit.
+theorem wgsLive (html body : Nat) (post : VePost) (test next : VeFront) (p n : Nat) (m : SpMap)
+    (live : Not (Eq Nat n zero)) (x : Nat) (hx : VnExec (veTag p m) html m x)
+    (run : WgsHtmlTail zero (veTag p m) body m (test p n m) (next (wgsAdvance p) (natSub n one) m) x) :
+    WgsLoop alLit html body post test next p n m :=
+  let tag := veTag p m;
+  let k := WgsHtmlTail zero tag body m (test p n m) (next (wgsAdvance p) (natSub n one) m);
+  wgsInspect alLit html body post test next p n m
+    (fNo (Eq Nat n zero) (post veWhite m) (WgsInvoke tag html m k) live (wgsInvoke tag html m k x hx run))
+
+theorem wgsLoopHtml (html body : Nat) (post : VePost) (test next : VeFront) (p n : Nat) (m : SpMap)
+    (live : Not (Eq Nat n zero)) (x : Nat) (hx : VnExec (veTag p m) html m x)
+    (hit : Not (Eq Nat x zero)) (done : test p n m) :
+    WgsLoop alLit html body post test next p n m :=
+  let k := WgsBodyTail zero (test p n m) (next (wgsAdvance p) (natSub n one) m);
+  wgsLive html body post test next p n m live x hx
+    (fNo (Eq Nat x zero) (WgsInvoke (veTag p m) body m k) (test p n m) hit done)
+
+theorem wgsLoopBody (html body : Nat) (post : VePost) (test next : VeFront) (p n : Nat) (m : SpMap)
+    (live : Not (Eq Nat n zero)) (x : Nat) (hx : VnExec (veTag p m) html m x) (miss : Eq Nat x zero)
+    (y : Nat) (hy : VnExec (veTag p m) body m y)
+    (run : WgsBodyTail zero (test p n m) (next (wgsAdvance p) (natSub n one) m) y) :
+    WgsLoop alLit html body post test next p n m :=
+  let tag := veTag p m;
+  let k := WgsBodyTail zero (test p n m) (next (wgsAdvance p) (natSub n one) m);
+  wgsLive html body post test next p n m live x hx
+    (fYes (Eq Nat x zero) (WgsInvoke tag body m k) (test p n m) miss (wgsInvoke tag body m k y hy run))
+
+# Specialize the first cut to the pointer and count loaded by brCanvas.
+# The test transfer keeps both. Only a double miss advances the cursor.
+theorem wgsHtml (d html body : Nat) (m : SpMap) (test next : VeFront)
+    (live : Not (Eq Nat (veCount d m) zero)) (x : Nat) (hx : VnExec (veTag (veNodes d m) m) html m x)
+    (hit : Not (Eq Nat x zero)) (done : test (veNodes d m) (veCount d m) m) :
+    WgsFirst d html body m test next :=
+  veEntry d html body m (WgsLoop alLit html body veNoReturn test next)
+    (wgsLoopHtml html body veNoReturn test next (veNodes d m) (veCount d m) m live x hx hit done)
+
+theorem wgsBody (d html body : Nat) (m : SpMap) (test next : VeFront)
+    (live : Not (Eq Nat (veCount d m) zero)) (x : Nat) (hx : VnExec (veTag (veNodes d m) m) html m x)
+    (miss : Eq Nat x zero) (y : Nat) (hy : VnExec (veTag (veNodes d m) m) body m y)
+    (hit : Not (Eq Nat y zero)) (done : test (veNodes d m) (veCount d m) m) :
+    WgsFirst d html body m test next :=
+  let p := veNodes d m;
+  let n := veCount d m;
+  veEntry d html body m (WgsLoop alLit html body veNoReturn test next)
+    (wgsLoopBody html body veNoReturn test next p n m live x hx miss y hy
+      (fNo (Eq Nat y zero) (next (wgsAdvance p) (natSub n one) m) (test p n m) hit done))
+
+theorem wgsMiss (d html body : Nat) (m : SpMap) (test next : VeFront)
+    (live : Not (Eq Nat (veCount d m) zero)) (x : Nat) (hx : VnExec (veTag (veNodes d m) m) html m x)
+    (miss : Eq Nat x zero) (y : Nat) (hy : VnExec (veTag (veNodes d m) m) body m y)
+    (skip : Eq Nat y zero) (done : next (wgsAdvance (veNodes d m)) (natSub (veCount d m) one) m) :
+    WgsFirst d html body m test next :=
+  let p := veNodes d m;
+  let n := veCount d m;
+  veEntry d html body m (WgsLoop alLit html body veNoReturn test next)
+    (wgsLoopBody html body veNoReturn test next p n m live x hx miss y hy
+      (fYes (Eq Nat y zero) (next (wgsAdvance p) (natSub n one) m) (test p n m) skip done))
+
+# For induction use test = WgsTest alLit html body post next. A valid
+# color returns the precise fill from the source map. Only an out-of-range
+# fill reaches the same backedge as a double miss.
+theorem wgsTest (html body : Nat) (post : VePost) (next : VeFront) (p n : Nat) (m : SpMap)
+    (run : FChoice (Lt (alLit rRGB) (wgsFill p m)) (next (wgsAdvance p) (natSub n one) m) (post (wgsFill p m) m)) :
+    WgsTest alLit html body post next p n m :=
+  wgsInspectTest alLit html body post next p n m run
+
+theorem wgsEmpty (html body : Nat) (post : VePost) (test next : VeFront) (p n : Nat) (m : SpMap)
+    (empty : Eq Nat n zero) (done : post veWhite m) : WgsLoop alLit html body post test next p n m :=
+  let tag := veTag p m;
+  let k := WgsHtmlTail zero tag body m (test p n m) (next (wgsAdvance p) (natSub n one) m);
+  wgsInspect alLit html body post test next p n m
+    (fYes (Eq Nat n zero) (post veWhite m) (WgsInvoke tag html m k) empty done)
+
+theorem wgsSource (d html body : Nat) (m : SpMap) (post : VePost)
+    (run : forall (next : VeFront), WgsStep html body post next ->
+      WgsLoop alLit html body post (WgsTest alLit html body post next) next (veNodes d m) (veCount d m) m) :
+    WgsExec d html body m post :=
+  fun (next : VeFront) (step : WgsStep html body post next) =>
+    veEntry d html body m next (step (veNodes d m) (veCount d m) m (run next step))

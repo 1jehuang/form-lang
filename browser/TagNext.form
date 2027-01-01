@@ -1,0 +1,169 @@
+import TagFrame
+import NameRead
+
+# The cursor and count at -16 and -24 both fit inside the small window
+# used by vqLow/vqHigh. Only borrow their separation facts, not VnFrame.
+theorem woLayout (fp : Nat) (room : WiRoom fp) : VnLayout fp :=
+  @and_intro (Le ib30 fp) (Lt (add fp eight) swBase)
+    (le_trans ib30 ibb0 fp decide (@and_left (Le ibb0 fp) (Lt (add fp eight) swBase) room))
+    (@and_right (Le ibb0 fp) (Lt (add fp eight) swBase) room)
+
+# Preserve the original pushed RBP, the external byte frame and both
+# updated words through the two stores, in their actual execution order.
+theorem woHomes (fp saved : Nat) (m u : SpMap) (layout : VnLayout fp)
+    (bytes : BlBytes u) (frame : WiFrame fp m u) (push : Eq Nat (srLoad u fp eight) saved)
+    (x y : Nat) (xFit : Lt x swBase) (yFit : Lt y swBase) :
+    WiLive fp saved m (wiPut fp (wiPut fp u ib10 x) ib18 y) x y :=
+  let v := wiPut fp u ib10 x;
+  let w := wiPut fp v ib18 y;
+  let a := swSub fp ib10;
+  let b := swSub fp ib18;
+  let head := sgZero fp (vqFit fp layout);
+  let keep := fun (j : Nat) (lo : Le eight j) (hi : Le j ib28) =>
+    head (fun (p : Nat) => BlApart p (swSub fp j)) (vqGap fp layout zero j lo hi);
+  let old := blMiss u fp a x saved (keep ib10 decide decide) push;
+  let same := fun (q : Nat) (out : WiOutside fp q) =>
+    trans Nat (w q) (v q) (m q) (srStore_outside v q eight b y (out ib18 decide))
+      (trans Nat (v q) (u q) (m q) (srStore_outside u q eight a x (out ib10 decide)) (frame q out));
+  fun (Q : Prop) (done : BlBytes w -> WiFrame fp m w -> Eq Nat (srLoad w fp eight) saved ->
+      Eq Nat (wiHome fp w ib10) x -> Eq Nat (wiHome fp w ib18) y -> Q) =>
+    done (blByteStore v (blByteStore u bytes a eight x) b eight y) same
+      (blMiss v fp b y saved (keep ib18 decide decide) old)
+      (vqHigh fp layout v ib18 y ib10 x decide decide (brRead u a x xFit)) (brRead v b y yFit)
+
+# SUB's carry is the negation of 1 <= n. CMOVB keeps the wrapped SUB
+# result when there is no borrow and overwrites it with cleared RDX on
+# borrow. Keep both cases so even the zero-count arithmetic is checked.
+def woMove (flags : SpMap) (n : Nat) (ge : Bit) : SpMap :=
+  let sub := upd flags zero (swSub n one);
+  pick SpMap (beq (pick Nat ge zero one) one) (upd sub zero zero) sub
+
+theorem woSaturate (flags : SpMap) (n : Nat) (fit : Lt n swBase) (P : SpMap -> Prop)
+    (done : forall (r : SpMap), Eq Nat (r eight) (flags eight) -> Eq Nat (r seven) (flags seven) ->
+      P (upd r zero (natSub n one))) : P (woMove flags n (leb one n)) :=
+  let ge := leb one n;
+  let sub := upd flags zero (swSub n one);
+  let Q := fun (b : Bit) => P (woMove flags n b);
+  let next := fun (r : SpMap) (v : Nat) => P (upd r zero v);
+  bit_cases ge (Q ge)
+    (fun (h : Le one n) => symm Bit ge yes h Q
+      (symm Nat (swSub n one) (natSub n one) (sgExact n fit one (natSub n one) (sub_add_le one n h))
+        (next flags) (done flags (refl Nat (flags eight)) (refl Nat (flags seven)))))
+    (fun (h : Same ge no) => symm Bit ge no h Q
+      (sub_eq_zero one n (le_of_not_le one n (bit_no_not ge h))
+        (next sub) (done sub (refl Nat (flags eight)) (refl Nat (flags seven)))))
+
+# 44..48: the first load uses the old cursor. The second load uses the
+# map after the cursor store, where the lower home still contains n.
+theorem woReload (base : Nat) (code : SxCode) (html body rgb stride : Nat) (sites : WgTable base code html body rgb stride)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (fp : Nat) (r u world : SpMap) (p n : Nat)
+    (layout : VnLayout fp) (bp : Eq Nat (r eight) fp) (sp : Eq Nat (r seven) (swSub fp ib40))
+    (ptr : Eq Nat (wiHome fp u ib10) p) (len : Eq Nat (wiHome fp u ib18) n) (post : SpConfig -> Prop)
+    (done : forall (a : SpMap), Eq Nat (a eight) fp -> Eq Nat (a seven) (swSub fp ib40) ->
+      BlAfter (sxMachine code ip blPermit raw blQuiet env) post six
+        (blAtSite chain (add base ib31) (upd a zero n) (wiPut fp u ib10 (swAdd p stride)) world)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) post ib0b (blAtSite chain (add base ib2c) r u world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (i : Nat) (a t : SpMap) => blAtSite chain (add base i) a t world;
+  let edge := fun (i : Nat) (a t : SpMap) => blPeek chain code (add base i) a t world ip raw env;
+  let x := swAdd p stride;
+  let v := wiPut fp u ib10 x;
+  let read := vqLow fp layout u ib10 x ib18 n decide decide len;
+  let r45 := upd r zero p;
+  let r46 := upd r45 one stride;
+  let r47 := upd r46 zero x;
+  let c44 := at ib2c r u;
+  let c45 := at ib2d r45 u;
+  let c46 := at ib2e r46 u;
+  let c47 := at ib2f r47 u;
+  let c48 := at ib30 r47 v;
+  let c49 := at ib31 (upd r47 zero n) v;
+  let e44 := edge ib2c r u vcT44 c45 (sites ib2c decide) (vqLoad chain (add base ib2d) r u world fp bp zero ib10 p ptr);
+  let e45 := edge ib2d r45 u (vcStride stride) c46 (sites ib2d decide) (refl SpConfig c46);
+  let e46 := edge ib2e r46 u vcT46 c47 (sites ib2e decide) (refl SpConfig c47);
+  let e47 := edge ib2f r47 u vcT47 c48 (sites ib2f decide) (vqSave chain (add base ib30) r47 u world fp bp ib10 x);
+  let e48 := edge ib30 r47 v vcT48 c49 (sites ib30 decide) (vqLoad chain (add base ib31) r47 v world fp bp zero ib18 n read);
+  blStep step post ib0a c44 c45 e44
+    (blStep step post ib09 c45 c46 e45
+    (blStep step post eight c46 c47 e46
+    (blStep step post seven c47 c48 e47
+    (blStep step post six c48 c49 e48 (done r47 bp sp)))))
+
+# 49..54: execute MOV, XOR, SUB and CMOVB, then store to -24 and
+# follow the physical jump to site 10, not its fallthrough to white.
+theorem woBackedge (base : Nat) (code : SxCode) (html body rgb stride : Nat) (sites : WgTable base code html body rgb stride)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (fp saved : Nat) (m v world : SpMap) (x n : Nat)
+    (fit : Lt n swBase) (kept : WiLive fp saved m (wiPut fp v ib18 (natSub n one)) x (natSub n one))
+    (r : SpMap) (bp : Eq Nat (r eight) fp) (sp : Eq Nat (r seven) (swSub fp ib40)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (WiAt base chain fp saved m world x (natSub n one) ib0a)
+      six (blAtSite chain (add base ib31) (upd r zero n) v world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (i : Nat) (a t : SpMap) => blAtSite chain (add base i) a t world;
+  let edge := fun (i : Nat) (a t : SpMap) => blPeek chain code (add base i) a t world ip raw env;
+  let y := natSub n one;
+  let w := wiPut fp v ib18 y;
+  let post := WiAt base chain fp saved m world x y ib0a;
+  let r49 := upd r zero n;
+  let r50 := upd r49 one one;
+  let r51 := upd r50 two zero;
+  let flags := sxFlags r51;
+  let r52 := upd flags zero (swSub n one);
+  let c49 := at ib31 r49 v;
+  let c50 := at ib32 r50 v;
+  let c51 := at ib33 r51 v;
+  let c52 := at ib34 r52 v;
+  let c53 := at ib35 (woMove flags n (leb one n)) v;
+  let e49 := edge ib31 r49 v vcT49 c50 (sites ib31 decide) (refl SpConfig c50);
+  let e50 := edge ib32 r50 v vcT50 c51 (sites ib32 decide) (refl SpConfig c51);
+  let e51 := edge ib33 r51 v vcT51 c52 (sites ib33 decide) (refl SpConfig c52);
+  let e52 := edge ib34 r52 v vcT52 c53 (sites ib34 decide) (refl SpConfig c53);
+  let finish := fun (a : SpMap) (baseEq : Eq Nat (a eight) (flags eight)) (stackEq : Eq Nat (a seven) (flags seven)) =>
+    let baseOk := trans Nat (a eight) (flags eight) fp baseEq bp;
+    let stackOk := trans Nat (a seven) (flags seven) (swSub fp ib40) stackEq sp;
+    let t := upd a zero y;
+    let c54 := at ib36 t w;
+    let end := at ib0a t w;
+    let e53 := edge ib35 t v vcT53 c54 (sites ib35 decide) (vqSave chain (add base ib36) t v world fp baseOk ib18 y);
+    let e54 := edge ib36 t w (vcT54 (add base ib0a)) end (sites ib36 decide) (refl SpConfig end);
+    have done : post end := fun (Q : Prop) (send : forall (b u : SpMap), Eq SpConfig end (at ib0a b u) ->
+        Eq Nat (b eight) fp -> Eq Nat (b seven) (swSub fp ib40) -> WiLive fp saved m u x y -> Q) =>
+      send t w (refl SpConfig end) baseOk stackOk kept;
+    blStep step post one (at ib35 t v) c54 e53 (blStep step post zero c54 end e54 done);
+  let tail := woSaturate flags n fit (fun (t : SpMap) => BlAfter step post two (at ib35 t v)) finish;
+  blStep step post five c49 c50 e49 (blStep step post four c50 c51 e50
+    (blStep step post three c51 c52 e51 (blStep step post two c52 c53 e52 tail)))
+
+# No range premise on the cursor sum: the stored result is the wrapped
+# word. The count bound comes from the current byte map and live home.
+theorem woNextTable (base : Nat) (code : SxCode) (html body rgb stride : Nat) (sites : WgTable base code html body rgb stride)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (fp saved : Nat) (m world : SpMap) (p n : Nat)
+    (room : WiRoom fp) (z : SpConfig) (at : WiAt base chain fp saved m world p n ib2c z) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (WiAt base chain fp saved m world (swAdd p stride) (natSub n one) ib0a) ib0b z :=
+  let x := swAdd p stride;
+  let y := natSub n one;
+  let bits := swBits (add p stride);
+  let xFit := blClip bits (leb (nlen bits) swWidth) (fun (ok : LenOk swWidth bits) => ok);
+  let layout := woLayout fp room;
+  let post := WiAt base chain fp saved m world x y ib0a;
+  let goal := BlAfter (sxMachine code ip blPermit raw blQuiet env) post ib0b;
+  let start := fun (r u : SpMap) => blAtSite chain (add base ib2c) r u world;
+  at (goal z) (fun (r u : SpMap) (state : Eq SpConfig z (start r u)) (bp : Eq Nat (r eight) fp)
+      (sp : Eq Nat (r seven) (swSub fp ib40)) (live : WiLive fp saved m u p n) =>
+    live (goal z) (fun (bytes : BlBytes u) (frame : WiFrame fp m u) (push : Eq Nat (srLoad u fp eight) saved)
+        (ptr : Eq Nat (wiHome fp u ib10) p) (len : Eq Nat (wiHome fp u ib18) n) =>
+      let fit := len (fun (k : Nat) => Lt k swBase) (blWords u bytes (swSub fp ib18));
+      let yFit := le_trans (succ y) (succ n) swBase (sub_le one n) fit;
+      let kept := woHomes fp saved m u layout bytes frame push x y xFit yFit;
+      let tail := woBackedge base code html body rgb stride sites ip raw env chain fp saved m
+        (wiPut fp u ib10 x) world x n fit kept;
+      symm SpConfig z (start r u) state goal
+        (woReload base code html body rgb stride sites ip raw env chain fp r u world p n layout bp sp ptr len post tail)))
+
+# Live-loop interface. The generic block also handles zero via CMOVB.
+theorem woNext (base : Nat) (code : SxCode) (html body : Nat) (sites : WgSites base code html body)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (fp saved : Nat) (m world : SpMap) (p n : Nat)
+    (room : WiRoom fp) (z : SpConfig) (at : WiAt base chain fp saved m world p n ib2c z) (positive : Lt zero n) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (WiAt base chain fp saved m world (swAdd p vcStep) (natSub n one) ib0a) ib0b z :=
+  woNextTable base code html body vcWhite vcStep sites ip raw env chain fp saved m world p n room z at

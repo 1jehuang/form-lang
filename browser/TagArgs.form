@@ -1,0 +1,111 @@
+import TagHead
+import TagRestore
+
+# The new tag at -32 is immediately below the count. Keep the count,
+# the cursor and saved RBP, and initialize the home used by both calls.
+theorem wnSpill (fp saved : Nat) (m u : SpMap) (p n tag : Nat) (room : WiRoom fp)
+    (live : WiLive fp saved m u p n) (fit : Lt tag swBase) :
+    WiHave fp saved m (wiPut fp u ib20 tag) p n tag :=
+  let v := wiPut fp u ib20 tag;
+  let addr := swSub fp ib20;
+  let deep := le_trans ib20 ibb0 fp decide (@and_left (Le ibb0 fp) (Lt (add fp eight) swBase) room);
+  let apart := fun (i : Nat) (gap : Le (add i eight) ib20) => sgApart fp i ib20 deep (wkFit fp room) gap;
+  let head := sgZero fp (wkFit fp room) (fun (a : Nat) => BlApart a addr) (apart zero decide);
+  @and_intro (WiLive fp saved m v p n) (Eq Nat (wiHome fp v ib20) tag)
+    (fun (Q : Prop) (done : BlBytes v -> WiFrame fp m v -> Eq Nat (srLoad v fp eight) saved ->
+        Eq Nat (wiHome fp v ib10) p -> Eq Nat (wiHome fp v ib18) n -> Q) =>
+      live Q (fun (bytes : BlBytes u) (frame : WiFrame fp m u) (push : Eq Nat (srLoad u fp eight) saved)
+          (ptr : Eq Nat (wiHome fp u ib10) p) (len : Eq Nat (wiHome fp u ib18) n) =>
+        done (blByteStore u bytes addr eight tag)
+          (fun (q : Nat) (safe : WiOutside fp q) => trans Nat (v q) (u q) (m q)
+            (srStore_outside u q eight addr tag (safe ib20 decide)) (frame q safe))
+          (blMiss u fp addr tag saved head push)
+          (blMiss u (swSub fp ib10) addr tag p (apart ib10 decide) ptr)
+          (blMiss u (swSub fp ib18) addr tag n (apart ib18 decide) len)))
+    (brRead u addr tag fit)
+
+# 17..20: LEA the html key, store it and recover both CALL arguments
+# from the resulting RAM. The earlier tag spill survives this store.
+theorem wnKey (base : Nat) (code : SxCode) (html body rgb stride : Nat) (sites : WgTable base code html body rgb stride)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (fp saved : Nat) (m world : SpMap) (p n tag : Nat)
+    (room : WiRoom fp) (key : Lt html swBase) (r v : SpMap) (bp : Eq Nat (r eight) fp) (sp : Eq Nat (r seven) (swSub fp ib40))
+    (first : WiHave fp saved m v p n tag) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (WiArgs base chain fp saved m world p n ib15 tag html)
+      four (blAtSite chain (add base ib11) r v world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let post := WiArgs base chain fp saved m world p n ib15 tag html;
+  let site := fun (i : Nat) (a t : SpMap) => blAtSite chain (add base i) a t world;
+  let edge := fun (i : Nat) (a t : SpMap) => blPeek chain code (add base i) a t world ip raw env;
+  let live := @and_left (WiLive fp saved m v p n) (Eq Nat (wiHome fp v ib20) tag) first;
+  let bytes := live (BlBytes v) (fun (ok : BlBytes v) (frame : WiFrame fp m v) (push : Eq Nat (srLoad v fp eight) saved)
+    (ptr : Eq Nat (wiHome fp v ib10) p) (len : Eq Nat (wiHome fp v ib18) n) => ok);
+  let w := wiPut fp v ib28 html;
+  let kept := wkSpill fp saved m v p n tag room first v bytes
+    (fun (q : Nat) (out : WiBelow fp q) => refl Nat (v q)) ib28 html decide decide;
+  let name := @and_right (WiLive fp saved m w p n) (Eq Nat (wiHome fp w ib20) tag) kept;
+  let read := brRead v (swSub fp ib28) html key;
+  let r18 := upd r zero html;
+  let r20 := upd r18 four tag;
+  let r21 := upd r20 three html;
+  let c17 := site ib11 r v;
+  let c18 := site ib12 r18 v;
+  let c19 := site ib13 r18 w;
+  let c20 := site ib14 r20 w;
+  let c21 := site ib15 r21 w;
+  let e17 := edge ib11 r v (vcT17 html) c18 (sites ib11 decide) (refl SpConfig c18);
+  let e18 := edge ib12 r18 v vcT18 c19 (sites ib12 decide) (vqSave chain (add base ib13) r18 v world fp bp ib28 html);
+  let e19 := edge ib13 r18 w vcT19 c20 (sites ib13 decide) (vqLoad chain (add base ib14) r18 w world fp bp four ib20 tag name);
+  let e20 := edge ib14 r20 w vcT20 c21 (sites ib14 decide) (vqLoad chain (add base ib15) r20 w world fp bp three ib28 html read);
+  have done : post c21 := fun (Q : Prop) (give : forall (a t : SpMap), Eq SpConfig c21 (site ib15 a t) ->
+      Eq Nat (a eight) fp -> Eq Nat (a seven) (swSub fp ib40) -> Eq Nat (a four) tag -> Eq Nat (a three) html ->
+      WiHave fp saved m t p n tag -> Q) =>
+    give r21 w (refl SpConfig c21) bp sp (refl Nat tag) (refl Nat html) kept;
+  blStep step post three c17 c18 e17 (blStep step post two c18 c19 e18
+    (blStep step post one c19 c20 e19 (blStep step post zero c20 c21 e20 done)))
+
+# 14..16: transport only the eight bytes addressed by the live cursor.
+# Byte bounds come from current RAM, not an extra premise on the source.
+theorem wnReload (base : Nat) (code : SxCode) (html body rgb stride : Nat) (sites : WgTable base code html body rgb stride)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (fp saved : Nat) (m world : SpMap) (p n : Nat)
+    (room : WiRoom fp) (key : Lt html swBase) (safe : WiField fp (swAdd p zero)) (r u : SpMap)
+    (bp : Eq Nat (r eight) fp) (sp : Eq Nat (r seven) (swSub fp ib40)) (live : WiLive fp saved m u p n) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (WiArgs base chain fp saved m world p n ib15 (srLoad m (swAdd p zero) eight) html)
+      seven (blAtSite chain (add base ib0e) r u world) :=
+  let addr := swAdd p zero;
+  let tag := srLoad m addr eight;
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let post := WiArgs base chain fp saved m world p n ib15 tag html;
+  let site := fun (i : Nat) (a t : SpMap) => blAtSite chain (add base i) a t world;
+  let edge := fun (i : Nat) (a t : SpMap) => blPeek chain code (add base i) a t world ip raw env;
+  let c14 := site ib0e r u;
+  live (BlAfter step post seven c14) (fun (bytes : BlBytes u) (frame : WiFrame fp m u) (push : Eq Nat (srLoad u fp eight) saved)
+      (ptr : Eq Nat (wiHome fp u ib10) p) (len : Eq Nat (wiHome fp u ib18) n) =>
+    let read := bdLocal u m addr eight (fun (j : Nat) (byte : Lt j eight) => frame (add addr j) (safe j byte));
+    let fit := read (fun (x : Nat) => Lt x swBase) (blWords u bytes addr);
+    let v := wiPut fp u ib20 tag;
+    let first := wnSpill fp saved m u p n tag room live fit;
+    let r15 := upd r zero p;
+    let r16 := upd r15 zero tag;
+    let c15 := site ib0f r15 u;
+    let c16 := site ib10 r16 u;
+    let c17 := site ib11 r16 v;
+    let e14 := edge ib0e r u vcT14 c15 (sites ib0e decide) (vqLoad chain (add base ib0f) r u world fp bp zero ib10 p ptr);
+    let e15 := edge ib0f r15 u vcT15 c16 (sites ib0f decide)
+      (congr Nat SpConfig (fun (x : Nat) => site ib10 (upd r15 zero x) u) (srLoad u addr eight) tag read);
+    let e16 := edge ib10 r16 u vcT16 c17 (sites ib10 decide) (vqSave chain (add base ib11) r16 u world fp bp ib20 tag);
+    let tail := wnKey base code html body rgb stride sites ip raw env chain fp saved m world p n tag room key r16 v bp sp first;
+    blStep step post six c14 c15 e14 (blStep step post five c15 c16 e15 (blStep step post four c16 c17 e16 tail)))
+
+theorem wnArgs (base : Nat) (code : SxCode) (html body : Nat) (sites : WgSites base code html body)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (fp saved : Nat) (m world : SpMap) (p n : Nat)
+    (room : WiRoom fp) (z : SpConfig) (at : WiAt base chain fp saved m world p n ib0a z)
+    (live : Not (Eq Nat n zero)) (key : Lt html swBase) (safe : WiField fp (swAdd p zero)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (WiArgs base chain fp saved m world p n ib15 (srLoad m (swAdd p zero) eight) html) ib0b z :=
+  let test := bit_cases (beq n zero) (Eq Bit (beq n zero) no)
+    (fun (hit : Holds (beq n zero)) => live (beq_sound n zero hit) (Eq Bit (beq n zero) no))
+    (fun (miss : Eq Bit (beq n zero) no) => miss);
+  wnHead base code html body vcWhite vcStep sites ip raw env chain fp saved m world p n z at
+    no test seven (WiArgs base chain fp saved m world p n ib15 (srLoad m (swAdd p zero) eight) html)
+    (wnReload base code html body vcWhite vcStep sites ip raw env chain fp saved m world p n room key safe)

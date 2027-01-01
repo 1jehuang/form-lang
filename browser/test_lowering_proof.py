@@ -74,6 +74,10 @@ class LoweringProofTest(unittest.TestCase):
                        'LiftLinked': 'WhitePlacement', 'LiftBegin': 'WhiteStart', 'LiftFrom': 'WhiteFinish'}[entry]
                 rows = lowering_proof._raster_rows(source, profile)
                 lowering_proof._projected(self.proofs, job, entry, rows, ())
+            elif entry == 'TagLoaded':
+                profile = lowering_proof._stage(self.proofs, source, pin)
+                self.stage_search(source, self.procs)
+                lowering_proof._search(self.proofs, source, profile)
             elif entry == 'NameLoaded':
                 profile = lowering_proof._stage(self.proofs, source, pin)
                 lowering_proof._names(self.proofs, source, profile, self.procs)
@@ -399,6 +403,95 @@ class LoweringProofTest(unittest.TestCase):
         self.check_changed_term('DrawEmpty', 'riEmpty', 'rax : Eq Nat (riResult r m zero) zero',
                                 'rax : Eq Nat (riResult r m zero) one', entry='DrawFirst')
 
+    def stage_search(self, source, procs):
+        # Match production staging. Shared IP lemmas use the Paint quotation.
+        lowering_proof._paint_image(self.proofs, procs)
+        lowering_proof._name_image(self.proofs, procs)
+        lowering_proof._canvas_images(self.proofs, procs)
+        lowering_proof._tag_literals(self.proofs, source)
+
+    def test_search_projection(self):
+        profile = lowering_proof._stage(self.proofs, self.source, self.pin)
+        self.stage_search(self.source, self.procs)
+        self.check_projection('TagLoaded', 'SEARCH_PIN')
+        _, rows, claims = lowering_proof._caller_rows(self.source, profile, lowering_proof.SEARCH)
+        self.assertEqual(re.findall(rb'(?m)^proc (\w+)', rows), [b'brFold', b'brCompare', b'brEq', b'brCanvas'])
+        self.assertEqual(len(claims), 18)
+
+    def test_search_operands(self):
+        profile = lowering_proof._stage(self.proofs, self.source, self.pin)
+        self.stage_search(self.source, self.procs)
+        # Keep each assembly and its RX in agreement. Reject the second
+        # key, second CALL, Node_fill, inclusive ceiling and slot stride.
+        for j, old, new, goal in ((27, 0x24b89, 0x24b8a, 'vcBodyField'),
+                                  (31, 0xffff7377, 0xffff7378, 'vcSecondField'),
+                                  (38, 88, 80, 'vcLayout'), (41, 0xffffff, 0xfffffe, 'vcLimitField'),
+                                  (45, 512, 256, 'vcLayout')):
+            with self.subTest(site=j):
+                wrong = self.changed_operand('brCanvas', j, old, new)
+                canvas, _ = lowering_proof._canvas_images(self.proofs, wrong)
+                machine.verify(canvas)
+                with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
+                    lowering_proof._search(self.proofs, self.source, profile)
+
+    def test_search_matching_wrong_source(self):
+        cases = (
+            ('wgsInspect', b'cut brCanvas loop ', b'bpBody\nok = call brEq tag key',
+             b'bpBody\nok = call brEq key tag', b'c1 v4 g2', b'c1 g2 v4'),
+            ('wgsInspectTest', b'cut brCanvas test ', b'fill <= 0xffffff', b'fill <= 0xfffffe',
+             b'lt (n 0xffffff) v12', b'lt (n 0xfffffe) v12'),
+            ('wgsInspectTest', b'cut brCanvas test ', b'fill = load64 node Node_fill',
+             b'fill = load64 node Node_name', b'read64 x1 (n 0x58)', b'read64 x1 (n 0x0)'))
+        for i, (goal, *changes) in enumerate(cases):
+            with self.subTest(case=i):
+                source, approved = self.paint_variant('search' + str(i), b'brCanvas', *changes)
+                rows = lowering_proof._caller_rows(source, approved, lowering_proof.SEARCH)
+                # The changed program still passes the matching source and flow approval.
+                lowering_proof._replay(self.proofs, 'Control', 'PaintHandlers', rows, ('PaintPost',))
+                self.stage_search(source, self.procs)
+                with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
+                    lowering_proof._search(self.proofs, source, approved)
+
+    def test_search_literals(self):
+        profile = lowering_proof._stage(self.proofs, self.source, self.pin)
+        rows = lowering_proof._caller_rows(self.source, profile, lowering_proof.SEARCH)
+        self.stage_search(self.source, self.procs)
+        job = self.proofs / 'JobTagKeys.form'
+        text = job.read_text()
+        for goal, old, new in (('wxHtmlBytes', 'ic68', 'ic69'), ('wxBodyBytes', 'ic79 (ic00', 'ic79 (ic01')):
+            with self.subTest(goal=goal):
+                self.assertEqual(text.count(old), 1)
+                job.write_text(text.replace(old, new))
+                with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
+                    lowering_proof._projected(self.proofs, 'CanvasSearch', 'TagLoaded', rows, ())
+
+    def test_search_nested_link(self):
+        self.check_changed_term('TagCall', 'wjCall', 'brRead u top ret bound',
+                                'brRead u top (ip ib42) inner', entry='TagLoaded')
+
+    def test_search_original_byte(self):
+        self.check_changed_term('TagKeep', 'wjRead', '(frame : WiFrame fp m u) (ret p : Nat)',
+                                '(frame : WiFrame fp u u) (ret p : Nat)', entry='TagLoaded')
+
+    def test_search_inclusive(self):
+        self.check_changed_term('TagColor', 'wpColorTable', 'leb (srLoad m (swAdd p ib58) eight) rgb',
+                                'leb (succ (srLoad m (swAdd p ib58) eight)) rgb', entry='TagLoaded')
+
+    def test_search_found_return(self):
+        self.check_changed_term('TagRet', 'wpFoundTable', 'let r := upd a zero v;',
+                                'let r := upd a one v;', entry='TagLoaded')
+
+    def test_search_saved_ip(self):
+        self.check_changed_term('TagLeave', 'wpReturn', 'ip raw env yes (beq_complete (ip next) actual',
+                                'ip raw env no (beq_complete (ip next) actual', entry='TagLoaded')
+
+    def test_search_duration(self):
+        self.check_changed_term('TagApply', 'wsApply', 'rtJoin step (wqCall i) k',
+                                'rtJoin step (vsSteps i) k', entry='TagLoaded')
+
+    def test_search_count(self):
+        self.check_changed_term('TagMeaning', 'wrLoop', 'next q b m', 'next q (succ b) m', entry='TagLoaded')
+
     def test_name_projection_and_interval(self):
         lowering_proof._stage(self.proofs, self.source, self.pin)
         lowering_proof._name_image(self.proofs, self.procs)
@@ -456,7 +549,7 @@ class LoweringProofTest(unittest.TestCase):
         self.check_changed_term('NameScan', 'vnLoop', '=> add n ib17', '=> add n ib18', entry='NameLoaded')
 
     def test_name_whole_duration(self):
-        self.check_changed_term('NamePair', 'vsRun', ':= add (add four n) ib09', ':= add (add four n) ib08',
+        self.check_changed_term('NameScan', 'vsRun', ':= add (add four n) ib09', ':= add (add four n) ib08',
                                 entry='NameLoaded')
 
     def test_paint_matching_wrong_source(self):

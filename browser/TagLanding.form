@@ -1,0 +1,121 @@
+import NameLanding
+import CanvasPrefix
+import CanvasReturnIp
+
+# The ordinals count instructions, while the physical distance from brEq
+# to brCanvas is 0x8c03 bytes. The gap is otherwise unconstrained.
+def wgPrefix (gap : SeImage) : SeImage := seAppend vnImage gap
+def wgBase (gap : SeImage) : Nat := clCount (wgPrefix gap)
+def wgImage (gap : SeImage) : SeImage := seAppend (wgPrefix gap) vcImage
+def wgMap (gap : SeImage) (b : Nat) : SpMap := seLookup b (wgImage gap)
+def wgSpan : Nat := encU32 ib03 ib8c ib00 ib00
+def wgCanvas (b : Nat) : Nat := add (add b ibe3) wgSpan
+
+# The two return addresses depend only on the bytes before the next site.
+# Resolve the whole image once and skip its prefix under the same map.
+theorem wgIp (l : SeImage) (b p : Nat) (end : Eq Nat (clEnd l b) p) (j : Nat) :
+    Eq Nat (siIp b (seLink b (seAppend l vcImage)) (add (clCount l) j))
+      (siIp p (vcLinked p (seLookup b (seAppend l vcImage))) j) :=
+  let d := seLookup b (seAppend l vcImage);
+  let ip := siIp b (seLink b (seAppend l vcImage));
+  let goal := Eq Nat (ip (add (clCount l) j));
+  vcResolved p d (fun (i : SiImage) => goal (siIp p i j))
+    (end (fun (q : Nat) => goal (siIp q (seResolve d vcImage q) j))
+      (add_comm j (clCount l) (fun (k : Nat) => Eq Nat (ip k)
+        (siIp (clEnd l b) (seResolve d vcImage (clEnd l b)) j)) (vgSkipIp vcImage d j l b)))
+
+# Project physical IPs with symbolic arguments so that neither the large
+# colour constant nor the signed displacements are evaluated as naturals.
+theorem wgFirstOffset (p h t f g rgb step white test skip found loop : Nat) :
+    Eq Nat (siIp p (vcBlock h t f g rgb step white test skip found loop) ib16) (add p ib5a) :=
+  refl Nat (add p ib5a)
+
+theorem wgSecondOffset (p h t f g rgb step white test skip found loop : Nat) :
+    Eq Nat (siIp p (vcBlock h t f g rgb step white test skip found loop) ib20) (add p ib86) :=
+  refl Nat (add p ib86)
+
+theorem wgFirstLocal (p : Nat) (d : SpMap) : Eq Nat (siIp p (vcLinked p d) ib16) (add p ib5a) :=
+  wgFirstOffset p (vcHtml p) (vcBody p) (vcCall iba3 (add p ib5a) d) (vcCall ib77 (add p ib86) d)
+    vcWhite vcStep (d (swWord (add p ibe5))) (d (swWord (add p ib9a))) (d (swWord (add p ibb6)))
+    (d (swWord (add p ibee))) (d (vcBackIp p))
+
+theorem wgSecondLocal (p : Nat) (d : SpMap) : Eq Nat (siIp p (vcLinked p d) ib20) (add p ib86) :=
+  wgSecondOffset p (vcHtml p) (vcBody p) (vcCall iba3 (add p ib5a) d) (vcCall ib77 (add p ib86) d)
+    vcWhite vcStep (d (swWord (add p ibe5))) (d (swWord (add p ib9a))) (d (swWord (add p ibb6)))
+    (d (swWord (add p ibee))) (d (vcBackIp p))
+
+theorem wgFirstIp (gap : SeImage) (b : Nat) (end : Eq Nat (clEnd (wgPrefix gap) b) (wgCanvas b)) :
+    Eq Nat (siIp b (seLink b (wgImage gap)) (add (wgBase gap) ib16)) (add (wgCanvas b) ib5a) :=
+  let p := wgCanvas b;
+  let d := wgMap gap b;
+  trans Nat (siIp b (seLink b (wgImage gap)) (add (wgBase gap) ib16))
+    (siIp p (vcLinked p d) ib16) (add p ib5a)
+    (wgIp (wgPrefix gap) b p end ib16) (wgFirstLocal p d)
+
+theorem wgSecondIp (gap : SeImage) (b : Nat) (end : Eq Nat (clEnd (wgPrefix gap) b) (wgCanvas b)) :
+    Eq Nat (siIp b (seLink b (wgImage gap)) (add (wgBase gap) ib20)) (add (wgCanvas b) ib86) :=
+  let p := wgCanvas b;
+  let d := wgMap gap b;
+  trans Nat (siIp b (seLink b (wgImage gap)) (add (wgBase gap) ib20))
+    (siIp p (vcLinked p d) ib20) (add p ib86)
+    (wgIp (wgPrefix gap) b p end ib20) (wgSecondLocal p d)
+
+# The displacements a3 73 ff ff and 77 73 ff ff retreat 0x8c5d and
+# 0x8c89 bytes. Compute the low digits without expanding 0x8c00 successors.
+theorem wgFirstLow (hi : Nat) :
+    Eq Nat (succ (encDigit (encFlip iba3) hi)) (add (encDigit ib03 hi) ib5a) :=
+  refl Nat (add (encDigit ib03 hi) ib5a)
+
+theorem wgSecondLow (hi : Nat) :
+    Eq Nat (succ (encDigit (encFlip ib77) hi)) (add (encDigit ib03 hi) ib86) :=
+  refl Nat (add (encDigit ib03 hi) ib86)
+
+theorem wgFirstMagnitude : Eq Nat (encMagnitude iba3 ib73 ibff ibff) (add wgSpan ib5a) :=
+  wgFirstLow ib8c
+
+theorem wgSecondMagnitude : Eq Nat (encMagnitude ib77 ib73 ibff ibff) (add wgSpan ib86) :=
+  wgSecondLow ib8c
+
+theorem wgTarget (b : Nat) (canvas : VcFits (wgCanvas b)) (a off : Nat)
+    (within : Le off (siLength vcText)) (mag : Eq Nat (encMagnitude a ib73 ibff ibff) (add wgSpan off)) :
+    Eq Nat (encRel32 (add (wgCanvas b) off) a ib73 ibff ibff) (add b ibe3) :=
+  let p := wgCanvas b;
+  let ip := add p off;
+  let delta := add wgSpan off;
+  let entry := add b ibe3;
+  trans Nat (encRel32 ip a ib73 ibff ibff) (swSub ip delta) entry
+    (congr Nat Nat (swSub ip) (encMagnitude a ib73 ibff ibff) delta mag)
+    (sgExact ip (vcBound p canvas off within) delta entry
+      (symm Nat ip (add entry delta) (add_assoc entry wgSpan off)))
+
+# brCompare has 57 positive-width sites and consumes 227 bytes. Its end
+# is a first hit inside the pair and cannot be shadowed by a later gap.
+theorem wgEntry (b : Nat) : Eq Nat (seLookup b vnImage (add b ibe3)) ib39 :=
+  let width := clWidth vnCompare b;
+  width (fun (ip : Nat) => Eq Nat (seLookup b vnImage ip) ib39) (clLocate vnEqual vnCompare b decide)
+
+theorem wgLookup (gap : SeImage) (b : Nat) : Eq Nat (wgMap gap b (add b ibe3)) ib39 :=
+  let entry := add b ibe3;
+  let k := seLookup b vnImage entry;
+  let hit := wgEntry b;
+  let inside := symm Nat k ib39 hit (fun (j : Nat) => Lt j (clCount vnImage)) decide;
+  let tail := seAppend gap vcImage;
+  lcImageAssoc gap vcImage vnImage (fun (i : SeImage) => Eq Nat (seLookup b i entry) ib39)
+    (trans Nat (seLookup b (seAppend vnImage tail) entry) k ib39 (vkLookup tail entry vnImage b inside) hit)
+
+theorem wgCall (gap : SeImage) (b : Nat) (canvas : VcFits (wgCanvas b)) (a off : Nat)
+    (within : Le off (siLength vcText)) (mag : Eq Nat (encMagnitude a ib73 ibff ibff) (add wgSpan off)) :
+    Eq Nat (vcCall a (add (wgCanvas b) off) (wgMap gap b)) ib39 :=
+  let d := wgMap gap b;
+  let addr := encRel32 (add (wgCanvas b) off) a ib73 ibff ibff;
+  let entry := add b ibe3;
+  trans Nat (d addr) (d entry) ib39 (congr Nat Nat d addr entry (wgTarget b canvas a off within mag))
+    (wgLookup gap b)
+
+theorem wgFirstCall (gap : SeImage) (b : Nat) (canvas : VcFits (wgCanvas b)) :
+    Eq Nat (vcCall iba3 (add (wgCanvas b) ib5a) (wgMap gap b)) ib39 :=
+  wgCall gap b canvas iba3 ib5a decide wgFirstMagnitude
+
+theorem wgSecondCall (gap : SeImage) (b : Nat) (canvas : VcFits (wgCanvas b)) :
+    Eq Nat (vcCall ib77 (add (wgCanvas b) ib86) (wgMap gap b)) ib39 :=
+  wgCall gap b canvas ib77 ib86 decide wgSecondMagnitude

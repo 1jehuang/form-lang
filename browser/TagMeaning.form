@@ -1,0 +1,50 @@
+import TagSemantic
+import TagStride
+import TagValue
+
+# The tail starts one decoded node later. Both skipping branches share
+# this update, including modular addition and a single count decrement.
+theorem wrAdvance (p : Nat) : Eq Nat (wqNext p) (wgsAdvance p) :=
+  congr Nat Nat (swAdd p) vcStep (alLit wgsStride) woStride
+
+theorem wrLoop (fp : Nat) (m : SpMap) (html body p n pc v ticks : Nat)
+    (walk : WqWalk fp m html body p n pc v ticks) (post : VePost) (next : VeFront)
+    (step : WgsStep html body post next) :
+    post v m -> WgsLoop alLit html body post (WgsTest alLit html body post next) next p n m :=
+  let test := WgsTest alLit html body post next;
+  let loop := WgsLoop alLit html body post test next;
+  let end := fun (x : Nat) => post x m;
+  let run := fun (a b e x t : Nat) => end x -> loop a b m;
+  let tag := fun (a : Nat) => WiField fp (swAdd a zero);
+  let clear := fun (a : Nat) => WiField fp (swAdd a ib58);
+  let keys := WqKeys fp m html body;
+  let color := fun (a : Nat) => wqFill a m;
+  let high := fun (a : Nat) => Lt vcWhite (color a);
+  let skip := fun (a b : Nat) => next (wgsAdvance a) b m;
+  let back := fun (a b : Nat) (tail : loop (wqNext a) b m) =>
+    wrAdvance a (fun (q : Nat) => next q b m) (step (wqNext a) b m tail);
+  let branch := fun (a b : Nat) => wrKeys fp m html body a b post test next;
+  let check := fun (a b : Nat) => wrTest html body post next a b m;
+  walk run
+    (fun (a : Nat) (done : end vcWhite) =>
+      wgsEmpty html body post test next a zero m (eq_refl zero) (symm Nat veWhite vcWhite veWhiteBytes end done))
+    (fun (a b k : Nat) (field : tag a) (hit : keys a yes k) (fill : clear a)
+        (valid : Le (color a) vcWhite) (done : end (color a)) =>
+      branch a b yes k hit (check a b (fNo (high a) (skip a b) (end (color a))
+        (fun (bad : high a) => not_lt_le vcWhite (color a) bad valid) done)))
+    (fun (a b k e x t : Nat) (field : tag a) (miss : keys a no k)
+        (tail : run (wqNext a) b e x t) (done : end x) =>
+      branch a b no k miss (back a b (tail done)))
+    (fun (a b k e x t : Nat) (field : tag a) (hit : keys a yes k) (fill : clear a)
+        (bad : high a) (tail : run (wqNext a) b e x t) (done : end x) =>
+      branch a b yes k hit (check a b (fYes (high a) (skip a b) (end (color a)) bad (back a b (tail done)))))
+
+# Specialize the loop to the two loads at entry and require both the
+# returned color and the entire original map at the reflected RET.
+theorem wrSource (fp d html body : Nat) (m : SpMap) (pc v ticks : Nat)
+    (walk : WqWalk fp m html body (veNodes d m) (veCount d m) pc v ticks) :
+    WgsExec d html body m (fun (x : Nat) (u : SpMap) => And (Eq Nat x v) (Eq SpMap u m)) :=
+  let post := PaintPost v m;
+  wgsSource d html body m post (fun (next : VeFront) (step : WgsStep html body post next) =>
+    wrLoop fp m html body (veNodes d m) (veCount d m) pc v ticks walk post next step
+      (and_intro (eq_refl v) (eq_refl m)))

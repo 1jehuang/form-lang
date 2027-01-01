@@ -1,0 +1,45 @@
+import TagPort
+
+theorem wkFit (fp : Nat) (room : WiRoom fp) : Lt fp swBase :=
+  le_trans (succ fp) (succ (add fp eight)) swBase (le_add_r fp eight)
+    (@and_right (Le ibb0 fp) (Lt (add fp eight) swBase) room)
+
+# From the saved RBP through the tag at -32, each byte is above both
+# the nested CALL footprint (-72 and below) and either new spill.
+theorem wkWord (fp : Nat) (room : WiRoom fp) (u t : SpMap) (delta : WiDelta fp u t)
+    (j x : Nat) (lo : Le ib28 j) (hi : Le j ibb0) (i : Nat) (top : Le (add i eight) ib28) :
+    Eq Nat (wiHome fp (wiPut fp t j x) i) (wiHome fp u i) :=
+  let fit := wkFit fp room;
+  let deep := @and_left (Le ibb0 fp) (Lt (add fp eight) swBase) room;
+  let apart := fun (k : Nat) (low : Le ib28 k) (high : Le k ibb0) =>
+    sgApart fp i k (le_trans k ibb0 fp high deep) fit (le_trans (add i eight) ib28 k top low);
+  let a := swSub fp i;
+  blMiss t a (swSub fp j) x (wiHome fp u i) (apart j lo hi)
+    (bdLocal t u a eight (fun (b : Nat) (byte : Lt b eight) => delta (add a b)
+      (fun (k : Nat) (low : Le ib48 k) (high : Le k ibb0) =>
+        apart k (le_trans ib28 ib48 k decide low) high b byte)))
+
+# Fold the returned byte map and the caller's next store into the same
+# invariant. For the body-key store there is no intervening CALL.
+theorem wkSpill (fp saved : Nat) (m u : SpMap) (p n tag : Nat) (room : WiRoom fp)
+    (have : WiHave fp saved m u p n tag) (t : SpMap) (bytes : BlBytes t) (delta : WiDelta fp u t)
+    (j x : Nat) (lo : Le ib28 j) (hi : Le j ibb0) : WiHave fp saved m (wiPut fp t j x) p n tag :=
+  let w := wiPut fp t j x;
+  let keep := wkWord fp room u t delta j x lo hi;
+  let fit := wkFit fp room;
+  let head := sgZero fp fit (fun (a : Nat) => Eq Nat (srLoad w a eight) (srLoad u a eight)) (keep zero decide);
+  let goal := WiHave fp saved m w p n tag;
+  have goal (fun (live : WiLive fp saved m u p n) (name : Eq Nat (wiHome fp u ib20) tag) =>
+    live goal (fun (old : BlBytes u) (frame : WiFrame fp m u) (push : Eq Nat (srLoad u fp eight) saved)
+        (ptr : Eq Nat (wiHome fp u ib10) p) (len : Eq Nat (wiHome fp u ib18) n) =>
+      let same := fun (q : Nat) (out : WiOutside fp q) =>
+        trans Nat (w q) (t q) (m q) (srStore_outside t q eight (swSub fp j) x (out j hi))
+          (trans Nat (t q) (u q) (m q) (delta q (fun (i : Nat) (low : Le ib48 i) => out i)) (frame q out));
+      @and_intro (WiLive fp saved m w p n) (Eq Nat (wiHome fp w ib20) tag)
+        (fun (Q : Prop) (done : BlBytes w -> WiFrame fp m w -> Eq Nat (srLoad w fp eight) saved ->
+            Eq Nat (wiHome fp w ib10) p -> Eq Nat (wiHome fp w ib18) n -> Q) =>
+          done (blByteStore t bytes (swSub fp j) eight x) same
+            (trans Nat (srLoad w fp eight) (srLoad u fp eight) saved head push)
+            (trans Nat (wiHome fp w ib10) (wiHome fp u ib10) p (keep ib10 decide) ptr)
+            (trans Nat (wiHome fp w ib18) (wiHome fp u ib18) n (keep ib18 decide) len))
+        (trans Nat (wiHome fp w ib20) (wiHome fp u ib20) tag (keep ib20 decide) name)))

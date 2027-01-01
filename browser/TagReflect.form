@@ -1,0 +1,100 @@
+import CanvasReflect
+import NameReflect
+
+# The equality interpreter returns its result and the input map (vnsPost).
+# The continuation gets that very result on that very map, with the tag
+# read still accounted for. There is no oracle or caller-supplied output map.
+def WgsInvoke (a b : Nat) (m : SpMap) (k : Nat -> Prop) : Prop :=
+  forall (Q : Prop), (forall (v : Nat), VnExec a b m v -> k v -> Q) -> Q
+
+theorem wgsInvoke (a b : Nat) (m : SpMap) (k : Nat -> Prop) (v : Nat)
+    (call : VnExec a b m v) (run : k v) : WgsInvoke a b m k :=
+  fun (Q : Prop) (use : forall (r : Nat), VnExec a b m r -> k r -> Q) => use v call run
+
+def wgsCall (a b : Av) (k : Av -> VeRun) : VeRun :=
+  veAfter one (fun (m : SpMap) => WgsInvoke (avN a) (avN b) m
+    (fun (v : Nat) => k (av v) (veState one (pxMem m))))
+
+def wgsJump (dest : VeFront) (p n : Av) : VeRun := veAfter one (dest (avN p) (avN n))
+
+# As in vePart, but both loop and test cuts are available. The inlined
+# next label transfers directly to loop with the updated cursor and count.
+def wgsPart (lit : RenderWord -> Nat) (ret : Av -> VeRun) (read call : Read Av VeRun)
+    (loop test : VeJump) (html body : Nat) (part : FHooks Av VeState (VeLinks VeJump)) : VeJump :=
+  let branch := fun (cond : Nat -> Nat -> Prop) (x y : Av) (t f : VeRun) (s : VeState) =>
+    FChoice (cond (avN x) (avN y)) (t s) (f s);
+  let forbid := fun (a i v : Av) (k : VeRun) => veReject;
+  part (fun (w : RenderWord) => av (lit w)) ret (branch (Eq Nat)) (branch Lt)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) veDeny veDeny veDeny veDeny veDeny read
+    forbid forbid forbid forbid call loop test (av html) (av body)
+
+def WgsLoop (lit : RenderWord -> Nat) (html body : Nat) (post : VePost) (test next : VeFront)
+    (p n : Nat) (m : SpMap) : Prop :=
+  let ret := fun (v : Av) => veAfter zero (post (avN v));
+  let read := veRead p one (fun (i : Nat) => lit rZero);
+  wgsPart lit ret read wgsCall (wgsJump next) (wgsJump test) html body
+    (ArchBody_brCanvas_loop Av VeRun) (av p) (av n) (veState zero (pxMem m))
+
+def WgsTest (lit : RenderWord -> Nat) (html body : Nat) (post : VePost) (next : VeFront)
+    (p n : Nat) (m : SpMap) : Prop :=
+  let ret := fun (v : Av) => veAfter one (post (avN v));
+  let read := veRead p one (fun (i : Nat) => lit rNodeFill);
+  wgsPart lit ret read veDeny (wgsJump next) veBlock html body
+    (ArchBody_brCanvas_test Av VeRun) (av p) (av n) (veState zero (pxMem m))
+
+# A prefix may end at either transfer, never at the white return or
+# inside a comparison. For the full traversal, close test with the actual
+# cut and use the least relation closed under the reflected loop body.
+def WgsFirst (d html body : Nat) (m : SpMap) (test next : VeFront) : Prop :=
+  VeEntry d html body m (WgsLoop alLit html body veNoReturn test next)
+
+def WgsStep (html body : Nat) (post : VePost) (next : VeFront) : Prop :=
+  forall (p n : Nat) (m : SpMap),
+    WgsLoop alLit html body post (WgsTest alLit html body post next) next p n m -> next p n m
+
+def WgsExec (d html body : Nat) (m : SpMap) (post : VePost) : Prop :=
+  forall (next : VeFront), WgsStep html body post next -> VeEntry d html body m next
+
+def wgsStride : RenderWord := 0x200
+def wgsAdvance (p : Nat) : Nat := swAdd p (alLit wgsStride)
+def wgsFill (p : Nat) (m : SpMap) : Nat := srLoad m (swAdd p (alLit rNodeFill)) eight
+
+# These continuations are the two tails of brCanvas_loop. Both calls use
+# the same tag pointer. Only the zero branch of the first call can demand
+# a second execution. The branch predicates inspect the returned values.
+def WgsBodyTail (z : Nat) (test next : Prop) (y : Nat) : Prop :=
+  FChoice (Eq Nat y z) next test
+
+def WgsHtmlTail (z tag body : Nat) (m : SpMap) (test next : Prop) (x : Nat) : Prop :=
+  FChoice (Eq Nat x z) (WgsInvoke tag body m (WgsBodyTail z test next)) test
+
+# Check the guards, both argument pairs, and both jump destinations by
+# conversion against the reflected loop. Keep the literal decoder abstract
+# to compare the RGB cutoff and node stride as words rather than unary Nats.
+theorem wgsInspect (lit : RenderWord -> Nat) (html body : Nat) (post : VePost) (test next : VeFront)
+    (p n : Nat) (m : SpMap)
+    (run : FChoice (Eq Nat n (lit rZero)) (post (lit rRGB) m)
+      (WgsInvoke (srLoad m (swAdd p (lit rZero)) eight) html m
+        (WgsHtmlTail (lit rZero) (srLoad m (swAdd p (lit rZero)) eight) body m (test p n m)
+          (next (swAdd p (lit wgsStride)) (natSub n (lit rOne)) m)))) :
+    WgsLoop lit html body post test next p n m :=
+  let z := lit rZero;
+  let tag := srLoad m (swAdd p z) eight;
+  let end := next (swAdd p (lit wgsStride)) (natSub n (lit rOne)) m;
+  let call := WgsInvoke tag html m (WgsHtmlTail z tag body m (test p n m) end);
+  let read := VeAt p z p z call;
+  let empty := Eq Nat n z;
+  let white := post (lit rRGB) m;
+  run (FChoice empty white read) (fYes empty white read)
+    (fun (live : FNot empty) (hit : call) => fNo empty white read live (veAt p z call hit))
+
+theorem wgsInspectTest (lit : RenderWord -> Nat) (html body : Nat) (post : VePost) (next : VeFront)
+    (p n : Nat) (m : SpMap)
+    (run : FChoice (Lt (lit rRGB) (srLoad m (swAdd p (lit rNodeFill)) eight))
+      (next (swAdd p (lit wgsStride)) (natSub n (lit rOne)) m)
+      (post (srLoad m (swAdd p (lit rNodeFill)) eight) m)) :
+    WgsTest lit html body post next p n m :=
+  let fill := srLoad m (swAdd p (lit rNodeFill)) eight;
+  let end := next (swAdd p (lit wgsStride)) (natSub n (lit rOne)) m;
+  veAt p (lit rNodeFill) (FChoice (Lt (lit rRGB) fill) end (post fill m)) run

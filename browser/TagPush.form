@@ -1,0 +1,75 @@
+import TagPort
+import NamePair
+
+# The first CALL writes the continuation at RBP - 72. The equality
+# wrapper and comparison both use this same physical stack below it.
+def wjRegs (fp : Nat) (a : SpMap) : SpMap := upd a seven (swSub fp ib48)
+
+theorem wjFit (fp : Nat) (room : WiRoom fp) : Lt fp swBase :=
+  le_trans (succ fp) (succ (add fp eight)) swBase (le_add_r fp eight)
+    (@and_right (Le ibb0 fp) (Lt (add fp eight) swBase) room)
+
+# Express a further descent by i from an already located stack pointer
+# as one offset from the original RBP. Both decrements are nonwrapping.
+theorem wjMore (fp : Nat) (room : WiRoom fp) (d x : Nat) (here : Eq Nat (swSub fp d) x)
+    (i : Nat) (hi : Le (add i d) ibb0) : Eq Nat (swSub fp (add i d)) (swSub x i) :=
+  let fit := wjFit fp room;
+  let all := le_trans (add i d) ibb0 fp hi (@and_left (Le ibb0 fp) (Lt (add fp eight) swBase) room);
+  let base := swSub fp d;
+  let rest := swSub base i;
+  let first := sgRestore fp d (le_trans d (add i d) fp (le_add_l i d) all) fit;
+  let second := sgRestore base i (sgLower fp d i all fit) (sgBound fp d fit);
+  let sum := trans Nat (add (add rest i) d) (add base d) fp
+    (congr Nat Nat (fun (n : Nat) => add n d) (add rest i) base second) first;
+  here (fun (p : Nat) => Eq Nat (swSub fp (add i d)) (swSub p i))
+    (sgExact fp fit (add i d) rest (add_assoc rest i d (fun (n : Nat) => Eq Nat n fp) sum))
+
+theorem wjPop (fp : Nat) (room : WiRoom fp) : Eq Nat (swAdd (swSub fp ib48) eight) (swSub fp ib40) :=
+  let sp := swSub fp ib40;
+  let fit := wjFit fp room;
+  let hi := le_trans ib48 ibb0 fp decide (@and_left (Le ibb0 fp) (Lt (add fp eight) swBase) room);
+  let loc := wjMore fp room ib40 sp (refl Nat sp) eight decide;
+  symm Nat (swSub fp ib48) (swSub sp eight) loc (fun (p : Nat) => Eq Nat (swAdd p eight) sp)
+    (sgPop sp (sgLower fp ib40 eight hi fit) (sgBound fp ib40 fit))
+
+theorem wjEntry (fp : Nat) (a u : SpMap) (ret : Nat) (room : WiRoom fp) (bp : Eq Nat (a eight) fp)
+    (bytes : BlBytes u) (first : Lt (a four) swBase) (second : Lt (a three) swBase) :
+    VsEntry (wjRegs fp a) (wiPut fp u ib48 ret) :=
+  let fit := wjFit fp room;
+  let low := @and_left (Le ibb0 fp) (Lt (add fp eight) swBase) room;
+  VsEntry_mk (wjRegs fp a) (wiPut fp u ib48 ret) first second
+    (symm Nat (a eight) fp bp (fun (x : Nat) => Lt x swBase) fit)
+    (sgBound fp ib48 fit) (sgLower fp ib48 ib68 low fit) (blByteStore u bytes (swSub fp ib48) eight ret)
+
+# Lift a whole interval of home offsets, including the saved RBP at 0.
+theorem wjHomes (fp : Nat) (room : WiRoom fp) (q : Nat) (below : WiBelow fp q)
+    (d x : Nat) (here : Eq Nat (swSub fp d) x) (last : Nat) (lo : Le ib48 d) (hi : Le (add last d) ibb0) :
+    forall (i : Nat), Le i last -> SrOutside q (swSub x i) eight :=
+  fun (i : Nat) (ok : Le i last) =>
+    let small := le_trans ib48 d (add i d) lo (le_add_l i d);
+    let large := le_trans (add i d) (add last d) ibb0 (add_le_add_r i last ok d) hi;
+    wjMore fp room d x here i large (fun (p : Nat) => SrOutside q p eight) (below (add i d) small large)
+
+# brEq saves at 80 and spills through 104. Its CALL writes at 120,
+# then brCompare saves at 128 and spills through 168.
+theorem wjOutside (fp : Nat) (room : WiRoom fp) (a : SpMap) (q : Nat) (below : WiBelow fp q) :
+    VsOutside (wjRegs fp a) q :=
+  let r := wjRegs fp a;
+  let nested := vnBase (vsRegs r);
+  let more := wjMore fp room;
+  let bp := more ib48 (swSub fp ib48) (refl Nat (swSub fp ib48)) eight decide;
+  let sp := more ib50 (vsBp r) bp ib20 decide;
+  let top := more ib70 (vsSp r) sp eight decide;
+  let base := more ib78 (vsTop r) top eight decide;
+  let homes := wjHomes fp room q below;
+  fun (Q : Prop) (give : VsOuter r q -> SrOutside q (vsTop r) eight -> VnOutside nested q -> Q) =>
+    give (homes ib50 (vsBp r) bp ib18 decide decide)
+      (top (fun (p : Nat) => SrOutside q p eight) (below ib78 decide decide))
+      (homes ib80 nested base ib28 decide decide)
+
+# Return a frame measured against memory BEFORE the caller's own push.
+theorem wjDelta (fp : Nat) (room : WiRoom fp) (a u : SpMap) (ret : Nat) (t : SpMap)
+    (frame : VsFrame (wjRegs fp a) (wiPut fp u ib48 ret) t) : WiDelta fp u t :=
+  fun (q : Nat) (below : WiBelow fp q) =>
+    trans Nat (t q) (wiPut fp u ib48 ret q) (u q) (frame q (wjOutside fp room a q below))
+      (srStore_outside u q eight (swSub fp ib48) ret (below ib48 decide decide))

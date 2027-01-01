@@ -11,7 +11,8 @@ Paint executes the real canvas CALL up to the first comparison or the
 white return and full Fill execution. Its post-fill dispatch either
 returns after skipping the list or reaches the first visible draw. The
 linked draw proof continues through its CALL to RET or the brLink site.
-A separate loaded job executes brEq and brCompare on a terminated key.
+Independent loaded jobs execute exact brEq and brCompare, and the
+complete brCanvas traversal with both physical comparison calls.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -47,6 +48,13 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'CanvasColor', 'TagBranches', 'LiftMiddle', 'LiftWindow', 'LiftPrefix', 'LiftDistance', 'LiftCaller',
           'LiftContext', 'LiftLinked', 'LiftPort', 'LiftWhite', 'LiftReady', 'LiftFields', 'LiftWords',
           'LiftSafe', 'LiftStart', 'LiftBegin', 'LiftFrom',
+          'NameBits', 'TagShift', 'TagLanding', 'TagPlacement', 'TagSpan', 'TagWindow',
+          'TagResident', 'TagFrame', 'TagPort', 'TagExit', 'TagHead', 'TagArgs',
+          'TagPush', 'TagKeep', 'TagCall', 'TagRestore', 'TagBody', 'TagDecide',
+          'TagNext', 'TagColor', 'TagLeave', 'TagRet', 'TagWalk', 'TagLimit',
+          'TagBound', 'TagReflect', 'TagSource', 'TagStride', 'TagSemantic', 'TagValue',
+          'TagMeaning', 'TagApply', 'TagCompare', 'TagKeys', 'TagVisit', 'TagFinish',
+          'TagLoop', 'TagInitial', 'TagRun', 'TagMatch', 'TagLoaded', 'TagLiteral',
           'PaintSites', 'PaintPlacement', 'PaintSetup', 'PaintArgs', 'PaintHomes', 'PaintStart', 'PaintReady',
           'PaintReflect', 'PaintInvoke', 'PaintAgreement', 'PaintWalk', 'PaintSeek', 'PaintCount', 'PaintExit',
           'PaintCull', 'PaintNext', 'PaintFrame', 'PaintStop', 'PaintAdvance', 'PaintVisit', 'PaintLoop',
@@ -71,7 +79,7 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'PointerState', 'PointerFrame', 'PointerKeep', 'PointerResume', 'PointerProduct', 'PointerVertical',
           'PointerGuards', 'PointerChoice', 'PointerLoaded', 'PointerResult',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = '78b751f44e6dca5e5c99ae79d5477480e26b7e5ecb4c03729e621bdfc17e26f0'
+PIN = 'bcc39616936b5728d56abb2d9b705453f54b84670bad28b5b19f3e1b2a7b02c8'
 
 
 # This is the transitive rfOverlay inventory in approved declaration order.
@@ -353,12 +361,33 @@ def _entry_fill(work, source, profile):
         _replay(target, 'EntryFill', 'ClipFull', _raster_rows(source, profile), claims)
 
 
-def _paint_rows(source, profile):
-    """Use the original strings and the entire approved brPaint call graph."""
+def _canvas_strings(source):
     paint = (source / 'Paint.form').read_bytes()
     strings = re.findall(rb'(?m)^string (?:bpBody|bpHtml) [^\n]+\n', paint)
     require(strings == [b'string bpBody "body"\n', b'string bpHtml "html"\n'], 'changed canvas strings')
-    parts = [_slice(source, profile, module, procedures) for module, procedures in PAINT.items()]
+    return strings
+
+
+def _tag_literals(work, source):
+    # native.globals_at checks these exact bytes, NUL and symbol addresses
+    # in .rodata. The Form proof uses the addresses computed by both LEAs.
+    lines = ['import Digits']
+    for line in _canvas_strings(source):
+        _, label, quoted = line.decode('ascii').split()
+        data = quoted[1:-1].encode('ascii') + b'\0'
+        octets = machine.nested((f'ic{x:02x}' for x in data), 'nil')
+        lines.append(f'def wx{label[2:]} : NList := {octets}')
+    (work / 'JobTagKeys.form').write_text('\n'.join(lines) + '\n', 'ascii')
+
+
+def _paint_rows(source, profile):
+    """Use the original strings and the entire approved brPaint call graph."""
+    return _caller_rows(source, profile, PAINT)
+
+
+def _caller_rows(source, profile, graph):
+    strings = _canvas_strings(source)
+    parts = [_slice(source, profile, module, procedures) for module, procedures in graph.items()]
     return (b''.join(strings) + b''.join(body for body, _, _ in parts), b''.join(flow for _, flow, _ in parts),
             [claim for _, _, claims in parts for claim in claims])
 
@@ -531,6 +560,32 @@ def _names(work, source, profile, procs):
                (*image, *NAME_SITES, *NAME_STEPS, *NAME_SOURCE))
 
 
+# This additional root executes the complete transitive brCanvas graph.
+# The original Paint replays above still include all 31 procedures.
+SEARCH = {'Core': [('brFold', ()), ('brCompare', ('next', 'same', 'no')), ('brEq', ())],
+          'Paint': [('brCanvas', ('loop', 'test'))]}
+SEARCH_SITES = ('verifiedNames', 'verifiedCanvas', 'vnReads', 'vnPlace', 'vnRetIp', 'vcReads', 'vcLayout',
+                'wgFirstIp', 'wgSecondIp', 'wgFirstMagnitude', 'wgSecondMagnitude', 'wgFirstCall', 'wgSecondCall',
+                'wgBoundary', 'wgBranches', 'wgPlaced', 'wmWidth', 'wmEnd', 'wmLoad', 'wmLinked', 'tagResident')
+SEARCH_RUN = ('vdReads', 'whInit', 'wsInitial', 'wsRoom', 'wnEmpty', 'wnKey', 'wnArgs', 'wjEntry', 'wjDelta',
+              'wjRead', 'wjTrace', 'wjBack', 'wjCall', 'wjFirst', 'wjSecond', 'wkSpill', 'wkTest', 'wkReload',
+              'wkHtml', 'wkBody', 'wsApply', 'wsHtml', 'wsBody', 'wsKeys', 'woSaturate', 'woBackedge', 'woNext',
+              'wpWord', 'wpReturn', 'wpWhite', 'wpFound', 'wpColor', 'wsVisit', 'wsSkip', 'wsWhite', 'wsFound',
+              'wsReject', 'wsLoop', 'wsPost', 'wsRun')
+SEARCH_SOURCE = ('veWhiteBytes', 'veEntry', 'vnSource', 'vnBound', 'wgsInspect', 'wgsInspectTest', 'wgsLoopHtml',
+                 'wgsLoopBody', 'wgsTest', 'wgsEmpty', 'wgsSource', 'woStride', 'wrFill', 'wrKeys', 'wrRGB',
+                 'wrAdvance', 'wrLoop', 'wrSource', 'wqTest', 'wqKeys', 'wqShift', 'wqBound', 'tagAgreement',
+                 'canvasLoadedSearch', 'wxHtmlBytes', 'wxBodyBytes', 'wxIter', 'wxRead', 'wxTerm', 'wxSafe', 'canvasNamedSearch')
+
+
+def _search(work, source, profile):
+    # Both endpoint quotations are staged by the independent jobs above.
+    # TagWidth checks the unchanged intervening image separately.
+    _tag_literals(work, source)
+    rows = _caller_rows(source, profile, SEARCH)
+    _projected(work, 'CanvasSearch', 'TagLoaded', rows, (*NAME_STEPS, *SEARCH_SITES, *SEARCH_RUN, *SEARCH_SOURCE))
+
+
 def _between(procs, first, last):
     ends = [(i, p.name) for i, p in enumerate(procs) if p.name in (first, last)]
     require([name for _, name in ends] == [first, last], f'changed {first} to {last} interval')
@@ -656,4 +711,5 @@ def check(work, source, pin, procs):
     _draw(work, source, profile, procs)
     _names(work, source, profile, procs)
     _intervals(work, procs)
+    _search(work, source, profile)
     _lift(work, source, profile)
