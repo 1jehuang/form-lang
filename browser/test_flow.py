@@ -188,13 +188,15 @@ end
             build.component(self.work, build.HERE, assembly)
         self.assertFalse(list(assembly.iterdir()))
 
-    def test_independent_pixel_contract(self):
+    def pixel_modules(self):
         here = pathlib.Path(__file__).resolve().parent
-        for name in ('Types', 'RenderModel'):
+        for name in ('Types', 'RenderModel', 'SurfaceModel', 'FillModel'):
             self.source(name, (here / (name + '.form')).read_text())
-        modules = [self.source(name, (here / (name + '.form')).read_text().replace(
-                   'system implements Profile', 'system implements Model'))
-                   for name in ('Core', 'Raster')]
+        return [self.source(name, (here / (name + '.form')).read_text().replace(
+                'system implements Profile', 'system implements Model')) for name in ('Core', 'Raster')]
+
+    def test_independent_pixel_contract(self):
+        modules = self.pixel_modules()
         self.assemble(modules, candidate(modules))
         raster = modules[-1]
         body = raster.read_text()
@@ -203,7 +205,26 @@ end
                                        'x = x * 8\np = load64 d Doc_pixels'))
         # Unlike stale-cut rejection this checks the independent theorem,
         # not the proposal tool: even a new flow now fails admission.
-        self.assemble(modules, candidate(modules), 'clippedAddress failed type checking')
+        self.assemble(modules, candidate(modules), 'fPixelInside failed type checking')
+
+    def test_fill_progress_and_memory(self):
+        modules = self.pixel_modules()
+        raster = modules[-1]
+        source = raster.read_text()
+        for old, new, goal in [
+                ('store32 p rgb\np = p + 4', 'rgb = rgb + 1\nstore32 p rgb\np = p + 4', 'fRows'),
+                ('store32 p rgb\np = p + 4', 'store32 p rgb\nstore32 p rgb\np = p + 4', 'fRows'),
+                ('store32 p rgb\np = p + 4', 'store16 p rgb\np = p + 4', 'fRows'),
+                ('p = p + 4\nif p < stop', 'p = p + 0\nif p < stop', 'fRows'),
+                ('row = row + width', 'row = row + width\nrow = row + 4', 'fRows'),
+                ('if limit >= w goto clipY', 'if limit < w goto clipY', 'fEntry'),
+                ('if y < bottom goto line\ndone:\nreturn 0', 'if y < bottom goto line\ndone:\nreturn 1', 'fillTotal')]:
+            with self.subTest(new=new):
+                self.assertEqual(source.count(old), 1)
+                raster.write_text(source.replace(old, new))
+                # Recompute the implementation and flow together. The total
+                # proof is checked before the older single-segment equations.
+                self.assemble(modules, candidate(modules), goal + ' failed type checking')
 
     def test_independent_query_hex_contract(self):
         source = pathlib.Path(__file__).with_name('Percent.form').read_text()

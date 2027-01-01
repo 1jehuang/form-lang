@@ -1,0 +1,113 @@
+# Proof vocabulary shared with callers of brFill. V is the unsigned value
+# domain. M can be an actual frame, a log of writes, or their product. A
+# 32-bit store has semantics put address color memory. Doc reads are from a
+# stable snapshot: the routine finishes reading before the first store.
+def FFalse : Prop := forall (P : Prop), P
+def FNot (P : Prop) : Prop := P -> FFalse
+def FEq (V : Type1) (x y : V) : Prop := forall (P : V -> Prop), P x -> P y
+def FLe (V : Type1) (lt : V -> V -> Prop) (a b : V) : Prop := FNot (lt b a)
+def FDec (p : Prop) : Prop := forall (Q : Prop), (p -> Q) -> (FNot p -> Q) -> Q
+
+theorem fRefl (V : Type1) (x : V) : FEq V x x := fun (P : V -> Prop) (h : P x) => h
+theorem fSym (V : Type1) (x y : V) (h : FEq V x y) : FEq V y x :=
+  h (fun (t : V) => FEq V t x) (fRefl V x)
+
+# A successful conditional must supply the guard (or its negation) and
+# execute the selected branch. Unsupported effects have no successful run.
+def FChoice (p yes no : Prop) : Prop :=
+  forall (Q : Prop), (p -> yes -> Q) -> (FNot p -> no -> Q) -> Q
+
+theorem fYes (p yes no : Prop) (test : p) (run : yes) : FChoice p yes no :=
+  fun (Q : Prop) (take : p -> yes -> Q) (skip : FNot p -> no -> Q) => take test run
+
+theorem fNo (p yes no : Prop) (test : FNot p) (run : no) : FChoice p yes no :=
+  fun (Q : Prop) (take : p -> yes -> Q) (skip : FNot p -> no -> Q) => skip test run
+
+def FEffects (V M A : Type1) : Type1 :=
+  let R := M -> Prop;
+  let op := V -> V -> V;
+  let read := Read V R;
+  let write := Write V R;
+  Branch V R -> Branch V R ->
+    op -> op -> op -> op -> op -> op -> op -> op -> op ->
+    read -> read -> read -> read -> read -> read -> write -> write -> write -> write -> A
+
+def FHooks (V M A : Type1) : Type1 :=
+  (RenderWord -> V) -> (V -> M -> Prop) -> FEffects V M A
+
+# ArchTotal takes the return predicate after the arguments. ArchBody
+# receives it before the operators. Both run with the same semantics.
+def fState (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (A : Type1) (body : (RenderWord -> V) -> FEffects V M A) : A :=
+  let branch := fun (test : V -> V -> Prop) (a b : V) (yes no : M -> Prop) (m : M) =>
+    FChoice (test a b) (yes m) (no m);
+  let unused := fun (a b : V) => a;
+  let reject := fun (a b : V) (next : V -> M -> Prop) (m : M) => FFalse;
+  let read := fun (a b : V) (next : V -> M -> Prop) => next (load a b);
+  let forbid := fun (a b c : V) (next : M -> Prop) (m : M) => FFalse;
+  let store := fun (p off color : V) (next : M -> Prop) (m : M) => next (put (plus p off) color m);
+  body n (branch (FEq V)) (branch lt) plus sat unused mul unused unused unused unused unused
+    reject reject reject reject reject read forbid forbid store forbid
+
+def fInterpret (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (k : V -> M -> Prop) (A : Type1) (body : FHooks V M A) : A :=
+  fState V M n plus sat mul lt load put A (fun (word : RenderWord -> V) => body word k)
+
+# Arithmetic interface. All laws below hold for unsigned words with
+# modular + and *, saturating -, and strict unsigned <. In particular we
+# do not assume that adding one at the maximum gives a larger value.
+def FWell (V : Type1) (lt : V -> V -> Prop) : Prop :=
+  forall (P : V -> Prop), (forall (i : V), (forall (j : V), lt j i -> P j) -> P i) -> forall (i : V), P i
+def FTestLt (V : Type1) (lt : V -> V -> Prop) : Prop := forall (i j : V), FDec (lt i j)
+def FIrrefl (V : Type1) (lt : V -> V -> Prop) : Prop := forall (i : V), FNot (lt i i)
+def FWeaken (V : Type1) (lt : V -> V -> Prop) : Prop := forall (i j : V), lt i j -> FLe V lt i j
+def FEqual (V : Type1) (lt : V -> V -> Prop) : Prop :=
+  forall (i j : V), FLe V lt i j -> FLe V lt j i -> FEq V i j
+def FBefore (V : Type1) (lt : V -> V -> Prop) : Prop :=
+  forall (i j k : V), FLe V lt i j -> lt j k -> lt i k
+def FAfter (V : Type1) (lt : V -> V -> Prop) : Prop :=
+  forall (i j k : V), lt i j -> FLe V lt j k -> lt i k
+structure FOrder (V : Type1) (lt : V -> V -> Prop) : Prop where
+  well : FWell V lt; dec : FTestLt V lt; irrefl : FIrrefl V lt; weaken : FWeaken V lt;
+  equal : FEqual V lt; before : FBefore V lt; after : FAfter V lt
+
+def FZero (V : Type1) (z : V) (op : V -> V -> V) : Prop := forall (a : V), FEq V (op a z) a
+def FComm (V : Type1) (plus : V -> V -> V) : Prop := forall (a b : V), FEq V (plus a b) (plus b a)
+def FAssoc (V : Type1) (plus : V -> V -> V) : Prop :=
+  forall (a b c : V), FEq V (plus a (plus b c)) (plus (plus a b) c)
+def FDist (V : Type1) (plus mul : V -> V -> V) : Prop :=
+  forall (a b c : V), FEq V (mul (plus a b) c) (plus (mul a c) (mul b c))
+def FUnit (V : Type1) (one : V) (mul : V -> V -> V) : Prop := forall (a : V), FEq V (mul one a) a
+structure FAlgebra (V : Type1) (z one : V) (plus mul : V -> V -> V) : Prop where
+  zero : FZero V z plus; comm : FComm V plus; assoc : FAssoc V plus;
+  dist : FDist V plus mul; unit : FUnit V one mul
+
+def FNext (V : Type1) (one : V) (plus : V -> V -> V) (lt : V -> V -> Prop) : Prop :=
+  forall (i j : V), lt i j -> lt i (plus i one)
+def FDiscrete (V : Type1) (one : V) (plus : V -> V -> V) (lt : V -> V -> Prop) : Prop :=
+  forall (i j : V), lt i j -> FLe V lt (plus i one) j
+def FDecrease (V : Type1) (one : V) (plus sat : V -> V -> V) (lt : V -> V -> Prop) : Prop :=
+  forall (i j : V), lt i j -> lt (sat j (plus i one)) (sat j i)
+def FShift (V : Type1) (one : V) (plus sat : V -> V -> V) (lt : V -> V -> Prop) : Prop :=
+  forall (a i : V), FLe V lt a i -> lt i (plus i one) -> FEq V (sat (plus i one) a) (plus (sat i a) one)
+def FTestZero (V : Type1) (z : V) : Prop := forall (i : V), FDec (FEq V i z)
+def FPositive (V : Type1) (z : V) (plus sat : V -> V -> V) (lt : V -> V -> Prop) : Prop :=
+  forall (i j c : V), FLe V lt c (sat j i) -> FNot (FEq V c z) -> lt i (plus i c)
+def FBounded (V : Type1) (plus sat : V -> V -> V) (lt : V -> V -> Prop) : Prop :=
+  forall (i j c : V), FLe V lt c (sat j i) -> lt i (plus i c) -> FLe V lt (plus i c) j
+def FOffset (V : Type1) (sat : V -> V -> V) (lt : V -> V -> Prop) : Prop :=
+  forall (a i j : V), FLe V lt a i -> lt i j -> lt (sat i a) (sat j a)
+def FCancel (V : Type1) (plus sat : V -> V -> V) (lt : V -> V -> Prop) : Prop :=
+  forall (i c : V), lt i (plus i c) -> FEq V (sat (plus i c) i) c
+structure FArithmetic (V : Type1) (z one : V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) : Prop where
+  order : FOrder V lt; algebra : FAlgebra V z one plus mul;
+  next : FNext V one plus lt; discrete : FDiscrete V one plus lt;
+  decrease : FDecrease V one plus sat lt; shift : FShift V one plus sat lt;
+  test : FTestZero V z; zero : FZero V z sat;
+  positive : FPositive V z plus sat lt; bounded : FBounded V plus sat lt;
+  offset : FOffset V sat lt; cancel : FCancel V plus sat lt
+def FillArithmetic (V : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) : Prop := FArithmetic V (n 0x0) (n 0x1) plus sat mul lt

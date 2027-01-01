@@ -1,0 +1,790 @@
+def FPixel (V M : Type1) : Type1 := V -> V -> V -> (V -> M -> Prop) -> M -> Prop
+def FLine (V M : Type1) : Type1 := V -> V -> V -> V -> V -> V -> M -> Prop
+def FClip (V M : Type1) : Type1 := V -> FLine V M
+def FFill (V M : Type1) : Type1 := V -> FClip V M
+def FLinks (V M A : Type1) : Type1 :=
+  FPixel V M -> FClip V M -> FClip V M -> FLine V M -> FFill V M -> (M -> Prop) -> A
+
+def fPart (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (k : V -> M -> Prop) (clip paint : FClip V M) (line : FLine V M) (fill : FFill V M)
+    (done : M -> Prop) (A : Type1) (body : FHooks V M (FLinks V M A)) : A :=
+  let pixel := fState V M n plus sat mul lt load put (FPixel V M) (ArchTotal_brPixel V M);
+  fInterpret V M n plus sat mul lt load put k (FLinks V M A) body pixel clip paint line fill done
+
+def FClose6 (V M : Type1) (step goto : FLine V M) : Prop :=
+  forall (a b c d e f : V) (m : M), step a b c d e f m -> goto a b c d e f m
+def FClose7 (V M : Type1) (step goto : FClip V M) : Prop :=
+  forall (a : V), FClose6 V M (step a) (goto a)
+def FClose8 (V M : Type1) (step goto : FFill V M) : Prop :=
+  forall (a : V), FClose7 V M (step a) (goto a)
+
+# Least simultaneous closure of the five jumps, not solutions of assumed
+# loop equations. To prove membership, build the entry run in *every*
+# family closed under one actual reflected step. A backedge by itself
+# cannot discharge a goal. Only done reaches the return continuation.
+def runFill (t : ArchTotalSig_brFill) (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc x y w h rgb : V) (k : V -> M -> Prop) (mem : M) : Prop :=
+  fState V M n plus sat mul lt load put
+    (V -> V -> V -> V -> V -> V -> (V -> M -> Prop) -> M -> Prop) (t V M) doc x y w h rgb k mem
+
+def fillExec (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc x y w h rgb : V) (k : V -> M -> Prop) (mem : M) : Prop :=
+  runFill ArchTotal_brFill V M n plus sat mul lt load put doc x y w h rgb k mem
+
+# Specification. A half-open interval folds an arbitrary state transition
+# in increasing unit steps. Compose two folds over document coordinates,
+# calculating each address from scratch, independent of the machine's
+# moving pointers, byte limits and branch structure.
+def FSpan (V M : Type1) (next : V -> V) (lt : V -> V -> Prop) (act : V -> M -> M -> Prop)
+    (stop start : V) (mem out : M) : Prop :=
+  forall (P : V -> M -> M -> Prop),
+    (forall (i : V) (m : M), FNot (lt i stop) -> P i m m) ->
+    (forall (i : V) (m mid last : M), lt i stop -> act i m mid -> P (next i) mid last -> P i m last) ->
+    P start mem out
+
+def fillAddress (V : Type1) (n : RenderWord -> V) (plus sat mul load : V -> V -> V)
+    (doc x y : V) : V :=
+  let row := sat y (load doc (n 0x78));
+  plus (load doc (n 0x90)) (mul (plus x (mul row (load doc (n 0x48)))) (n 0x4))
+
+def FillRect (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc x first right bottom rgb : V) (mem out : M) : Prop :=
+  let span := FSpan V M (fun (i : V) => plus i (n 0x1)) lt;
+  let at := fillAddress V n plus sat mul load doc;
+  let row := fun (j : V) => span (fun (i : V) (m m2 : M) => FEq M (put (at i j) rgb m) m2) right x;
+  span row bottom first mem out
+
+def FillScreen (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc rgb : V) (mem out : M) : Prop :=
+  let top := load doc (n 0x78);
+  FillRect V M n plus sat mul lt load put doc (n 0x0) top (load doc (n 0x48))
+    (plus top (load doc (n 0x50))) rgb mem out
+
+# Host span obligations, independent of the rectangle and of any execution.
+# The viewport end must not wrap. Packed addresses in each valid row are
+# non-null and strictly ordered through the one-past column. This last
+# endpoint too must fit, since brFill compares against an exclusive stop.
+def FillSurface (V : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (doc : V) : Prop :=
+  let w := load doc (n 0x48);
+  let h := load doc (n 0x50);
+  let top := load doc (n 0x78);
+  let at := fillAddress V n plus sat mul load doc;
+  forall (Q : Prop),
+    (FEq V (sat (plus h top) top) h ->
+     (forall (x y : V), lt x w -> lt (sat y top) h -> FNot (FEq V (at x y) (n 0x0))) ->
+     (forall (x j y : V), lt x j -> FLe V lt j w -> lt (sat y top) h -> lt (at x y) (at j y)) -> Q) -> Q
+
+# Constructors for the interval specification. The empty interval is the
+# identity. A nonempty interval consumes exactly its first action and then
+# the interval beginning one coordinate later.
+theorem fEmpty (V M : Type1) (next : V -> V) (lt : V -> V -> Prop) (act : V -> M -> M -> Prop)
+    (stop i : V) (m : M) (end : FNot (lt i stop)) : FSpan V M next lt act stop i m m :=
+  fun (P : V -> M -> M -> Prop)
+    (empty : forall (a : V) (b : M), FNot (lt a stop) -> P a b b)
+    (more : forall (a : V) (b c d : M), lt a stop -> act a b c -> P (next a) c d -> P a b d) =>
+    empty i m end
+
+theorem fMore (V M : Type1) (next : V -> V) (lt : V -> V -> Prop) (act : V -> M -> M -> Prop)
+    (stop i : V) (m mid out : M) (live : lt i stop) (now : act i m mid)
+    (tail : FSpan V M next lt act stop (next i) mid out) : FSpan V M next lt act stop i m out :=
+  fun (P : V -> M -> M -> Prop)
+    (empty : forall (a : V) (b : M), FNot (lt a stop) -> P a b b)
+    (more : forall (a : V) (b c d : M), lt a stop -> act a b c -> P (next a) c d -> P a b d) =>
+    more i m mid out live now (tail P empty more)
+
+# Induct on the unsigned distance to an exclusive stop. The induction
+# hypothesis is available only under the current strict test, when the
+# saturating distance really falls. No assumption about loop execution.
+theorem fCountdown (V : Type1) (one : V) (plus sat : V -> V -> V) (lt : V -> V -> Prop)
+    (well : FWell V lt) (decrease : FDecrease V one plus sat lt) (stop : V) (P : V -> Prop)
+    (step : forall (i : V), (lt i stop -> P (plus i one)) -> P i) : forall (i : V), P i :=
+  let rank := sat stop;
+  let level := fun (d : V) => forall (i : V), FEq V (rank i) d -> P i;
+  let visit := well level (fun (d : V) (ih : forall (r : V), lt r d -> level r)
+      (i : V) (at : FEq V (rank i) d) =>
+    step i (fun (live : lt i stop) =>
+      let r := rank (plus i one);
+      ih r (at (lt r) (decrease i stop live)) (plus i one) (fRefl V r)));
+  fun (i : V) => visit (rank i) i (fRefl V (rank i))
+
+# Total-correctness rule for a do-while loop. The client only needs to
+# prove one iteration, using the next-body hypothesis on a live tail and
+# the postcondition on an exhausted one. The caller supplies a post valid
+# for every specified output, not a run, a count, or even an output.
+theorem fEach (V M : Type1) (one : V) (plus sat : V -> V -> V) (lt : V -> V -> Prop)
+    (well : FWell V lt) (decrease : FDecrease V one plus sat lt)
+    (stop : V) (act : V -> M -> M -> Prop) (body : V -> M -> Prop) (done : M -> Prop)
+    (step : forall (i : V), lt i stop -> forall (m : M),
+      (forall (mid : M), act i m mid -> lt (plus i one) stop -> body (plus i one) mid) ->
+      (forall (mid : M), act i m mid -> FNot (lt (plus i one) stop) -> done mid) -> body i m) :
+    forall (i : V), lt i stop -> forall (m : M),
+      (forall (out : M), FSpan V M (fun (u : V) => plus u one) lt act stop i m out -> done out) -> body i m :=
+  let next := fun (u : V) => plus u one;
+  let span := FSpan V M next lt act stop;
+  let goal := fun (i : V) => lt i stop -> forall (m : M),
+    (forall (out : M), span i m out -> done out) -> body i m;
+  fCountdown V one plus sat lt well decrease stop goal
+    (fun (i : V) (ih : lt i stop -> goal (next i)) (live : lt i stop) (m : M)
+        (post : forall (out : M), span i m out -> done out) =>
+      let prepend := fun (mid : M) (now : act i m mid) (out : M) (tail : span (next i) mid out) =>
+        post out (fMore V M next lt act stop i m mid out live now tail);
+      step i live m
+        (fun (mid : M) (now : act i m mid) (more : lt (next i) stop) =>
+          ih live more mid (prepend mid now))
+        (fun (mid : M) (now : act i m mid) (end : FNot (lt (next i) stop)) =>
+          prepend mid now mid (fEmpty V M next lt act stop (next i) mid end)))
+
+# In particular, a rectangle with no columns gives the input memory even
+# when the vertical interval has arbitrarily many rows.
+theorem fIdle (V M : Type1) (one : V) (plus sat : V -> V -> V) (lt : V -> V -> Prop)
+    (ord : FOrder V lt) (decrease : FDecrease V one plus sat lt)
+    (stop : V) (act : V -> M -> M -> Prop) (m : M) (empty : forall (i : V), act i m m) :
+    forall (i : V), FSpan V M (fun (u : V) => plus u one) lt act stop i m m :=
+  let next := fun (u : V) => plus u one;
+  let goal := fun (i : V) => FSpan V M next lt act stop i m m;
+  fCountdown V one plus sat lt (FOrder_well V lt ord) decrease stop goal
+    (fun (i : V) (ih : lt i stop -> goal (next i)) =>
+      FOrder_dec V lt ord i stop (goal i)
+        (fun (live : lt i stop) => fMore V M next lt act stop i m m m live (empty i) (ih live))
+        (fEmpty V M next lt act stop i m))
+
+# Re-establish the absolute-address invariant under the reflected updates.
+# These equalities also hold modulo the word size. Order is needed only for
+# the bounds checks, not for manipulating the pointer expressions.
+theorem fSwap (V : Type1) (plus : V -> V -> V) (comm : FComm V plus) (assoc : FAssoc V plus)
+    (a b c : V) : FEq V (plus (plus a b) c) (plus (plus a c) b) :=
+  fun (P : V -> Prop) (h : P (plus (plus a b) c)) =>
+    assoc a c b P (comm b c (fun (t : V) => P (plus a t))
+      (fSym V (plus a (plus b c)) (plus (plus a b) c) (assoc a b c) P h))
+
+theorem fAddressX (V : Type1) (n : RenderWord -> V) (plus sat mul load : V -> V -> V)
+    (alg : FAlgebra V (n 0x0) (n 0x1) plus mul) (doc x y w : V) :
+    (let at := fillAddress V n plus sat mul load doc;
+    FEq V (at (plus x w) y) (plus (at x y) (mul w (n 0x4)))) :=
+  let z := n 0x0;
+  let one := n 0x1;
+  let four := n 0x4;
+  let base := load doc (n 0x90);
+  let row := mul (sat y (load doc (n 0x78))) (load doc (n 0x48));
+  let assoc := FAlgebra_assoc V z one plus mul alg;
+  let comm := FAlgebra_comm V z one plus mul alg;
+  let dist := FAlgebra_dist V z one plus mul alg;
+  fun (P : V -> Prop) (h : P (plus base (mul (plus (plus x w) row) four))) =>
+    assoc base (mul (plus x row) four) (mul w four) P
+      (dist (plus x row) w four (fun (t : V) => P (plus base t))
+        (fSwap V plus comm assoc x w row (fun (t : V) => P (plus base (mul t four))) h))
+
+theorem fAddressY (V : Type1) (n : RenderWord -> V) (plus sat mul load : V -> V -> V)
+    (alg : FAlgebra V (n 0x0) (n 0x1) plus mul) (doc x y : V)
+    (shift : FEq V (sat (plus y (n 0x1)) (load doc (n 0x78))) (plus (sat y (load doc (n 0x78))) (n 0x1))) :
+    (let at := fillAddress V n plus sat mul load doc;
+    FEq V (at x (plus y (n 0x1))) (plus (at x y) (mul (load doc (n 0x48)) (n 0x4)))) :=
+  let z := n 0x0;
+  let one := n 0x1;
+  let four := n 0x4;
+  let base := load doc (n 0x90);
+  let stride := load doc (n 0x48);
+  let dy := sat y (load doc (n 0x78));
+  let row := mul dy stride;
+  let assoc := FAlgebra_assoc V z one plus mul alg;
+  let dist := FAlgebra_dist V z one plus mul alg;
+  let unit := FAlgebra_unit V z one plus mul alg;
+  fun (P : V -> Prop) (h : P (fillAddress V n plus sat mul load doc x (plus y one))) =>
+    let pos := fun (t : V) => P (plus base (mul t four));
+    let col := fun (t : V) => pos (plus x t);
+    assoc base (mul (plus x row) four) (mul stride four) P
+      (dist (plus x row) stride four (fun (t : V) => P (plus base t))
+        (assoc x row stride pos (unit stride (fun (t : V) => col (plus row t))
+          (dist dy one stride col (shift (fun (t : V) => col (mul t stride)) h)))))
+
+# Inner iteration. Relate the moving byte pointer to the independent
+# coordinate. The last next-pointer equals stop, not just some larger
+# value. The memory handed to the backedge already includes this store.
+theorem fPixels (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc y right rgb : V) (arith : FillArithmetic V n plus sat mul lt)
+    (sorted : forall (i : V), lt i right ->
+      lt (fillAddress V n plus sat mul load doc i y) (fillAddress V n plus sat mul load doc right y))
+    (body : V -> M -> Prop) (after : M -> Prop)
+    (write : forall (p : V) (m : M),
+      let q := plus p (n 0x4);
+      let mid := put (plus p (n 0x0)) rgb m;
+      FChoice (lt q (fillAddress V n plus sat mul load doc right y)) (body q mid) (after mid) -> body p m) :
+    (let p := fun (i : V) => fillAddress V n plus sat mul load doc i y;
+    let act := fun (i : V) (m mid : M) => FEq M (put (p i) rgb m) mid;
+    forall (i : V), lt i right -> forall (m : M),
+      (forall (out : M), FSpan V M (fun (u : V) => plus u (n 0x1)) lt act right i m out -> after out) ->
+      body (p i) m) :=
+  let z := n 0x0;
+  let one := n 0x1;
+  let four := n 0x4;
+  let next := fun (i : V) => plus i one;
+  let ord := FArithmetic_order V z one plus sat mul lt arith;
+  let alg := FArithmetic_algebra V z one plus sat mul lt arith;
+  let decrease := FArithmetic_decrease V z one plus sat mul lt arith;
+  let discrete := FArithmetic_discrete V z one plus sat mul lt arith;
+  let zero := FAlgebra_zero V z one plus mul alg;
+  let unit := FAlgebra_unit V z one plus mul alg;
+  let p := fun (i : V) => fillAddress V n plus sat mul load doc i y;
+  let act := fun (i : V) (m mid : M) => FEq M (put (p i) rgb m) mid;
+  fEach V M one plus sat lt (FOrder_well V lt ord) decrease right act (fun (i : V) => body (p i)) after
+    (fun (i : V) (live : lt i right) (m : M)
+        (again : forall (mid : M), act i m mid -> lt (next i) right -> body (p (next i)) mid)
+        (end : forall (mid : M), act i m mid -> FNot (lt (next i) right) -> after mid) =>
+      let a := p i;
+      let mid := put (plus a z) rgb m;
+      let now := fSym V (plus a z) a (zero a) (fun (v : V) => act i m (put v rgb m)) (fRefl M (put a rgb m));
+      let test := fun (q : V) => FChoice (lt q (p right)) (body q mid) (after mid);
+      let j := next i;
+      let take := fYes (lt (p j) (p right)) (body (p j) mid) (after mid);
+      let skip := fNo (lt (p j) (p right)) (body (p j) mid) (after mid);
+      write a m (unit four (fun (v : V) => test (plus a v))
+        (fAddressX V n plus sat mul load alg doc i y one test
+          (FOrder_dec V lt ord j right (test (p j))
+            (fun (more : lt j right) => take (sorted j more) (again mid now more))
+            (fun (last : FNot (lt j right)) =>
+              let same := FOrder_equal V lt ord j right (discrete i right live) last;
+              skip (fun (bad : lt (p j) (p right)) => FOrder_irrefl V lt ord (p right)
+                (same (fun (v : V) => lt (p v) (p right)) bad)) (end mid now last))))))
+
+# Outer iteration. The row invariant is top <= y and the base of this row
+# is the independently calculated address at (x,y). Instantiate fPixels
+# with the real reflected fill cut. Its continuation either starts the next
+# line at full surface pitch or reaches done, never at the clipped pitch.
+theorem fRows (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (k : V -> M -> Prop) (clip paint : FClip V M) (line : FLine V M) (fill : FFill V M)
+    (done : M -> Prop)
+    (enter : FClose6 V M (fPart V M n plus sat mul lt load put k clip paint line fill done
+      (FLine V M) (ArchBody_brFill_line V (M -> Prop))) line)
+    (write : FClose8 V M (fPart V M n plus sat mul lt load put k clip paint line fill done
+      (FFill V M) (ArchBody_brFill_fill V (M -> Prop))) fill)
+    (arith : FillArithmetic V n plus sat mul lt) (doc x cols bottom rgb : V)
+    (columns : lt x (plus x cols))
+    (sorted : let at := fillAddress V n plus sat mul load doc;
+      forall (y : V), FLe V lt (load doc (n 0x78)) y -> lt y bottom ->
+        forall (i : V), lt i (plus x cols) -> lt (at i y) (at (plus x cols) y)) :
+    forall (first : V), lt first bottom -> forall (mem : M),
+      (forall (out : M), FillRect V M n plus sat mul lt load put doc x first (plus x cols) bottom rgb mem out -> done out) ->
+      FLe V lt (load doc (n 0x78)) first ->
+      line first (mul cols (n 0x4)) rgb (mul (load doc (n 0x48)) (n 0x4)) bottom
+        (fillAddress V n plus sat mul load doc x first) mem :=
+  let z := n 0x0;
+  let one := n 0x1;
+  let next := fun (i : V) => plus i one;
+  let ord := FArithmetic_order V z one plus sat mul lt arith;
+  let alg := FArithmetic_algebra V z one plus sat mul lt arith;
+  let shift := FArithmetic_shift V z one plus sat mul lt arith;
+  let advance := FArithmetic_next V z one plus sat mul lt arith;
+  let decrease := FArithmetic_decrease V z one plus sat mul lt arith;
+  let top := load doc (n 0x78);
+  let right := plus x cols;
+  let bytes := mul cols (n 0x4);
+  let pitch := mul (load doc (n 0x48)) (n 0x4);
+  let at := fillAddress V n plus sat mul load doc;
+  let row := fun (j : V) => FSpan V M next lt
+    (fun (i : V) (m m2 : M) => FEq M (put (at i j) rgb m) m2) right x;
+  let start := fun (j : V) => line j bytes rgb pitch bottom;
+  let body := fun (j : V) (m : M) => FLe V lt top j -> start j (at x j) m;
+  fEach V M one plus sat lt (FOrder_well V lt ord) decrease bottom row body done
+    (fun (y : V) (live : lt y bottom) (m : M)
+        (again : forall (mid : M), row y m mid -> lt (next y) bottom -> body (next y) mid)
+        (end : forall (mid : M), row y m mid -> FNot (lt (next y) bottom) -> done mid)
+        (visible : FLe V lt top y) =>
+      let base := at x y;
+      let stop := at right y;
+      let j := next y;
+      let more := start j (plus base pitch);
+      let after := fun (mid : M) => FChoice (lt j bottom) (more mid) (done mid);
+      let resume := fun (mid : M) (run : row y m mid) =>
+        FOrder_dec V lt ord j bottom (after mid)
+          (fun (stay : lt j bottom) =>
+            let forward := advance y bottom live;
+            let ok := FOrder_weaken V lt ord top j (FOrder_before V lt ord top y j visible forward);
+            fYes (lt j bottom) (more mid) (done mid) stay
+              (fAddressY V n plus sat mul load alg doc x y (shift top y visible forward)
+                (fun (a : V) => start j a mid) (again mid run stay ok)))
+          (fun (last : FNot (lt j bottom)) => fNo (lt j bottom) (more mid) (done mid) last (end mid run last));
+      let inner := fun (p : V) => fill y bytes rgb pitch bottom base p stop;
+      let store := fun (p : V) => write y bytes rgb pitch bottom base p stop;
+      enter y bytes rgb pitch bottom base m
+        (fAddressX V n plus sat mul load alg doc x y cols (fun (limit : V) => fill y bytes rgb pitch bottom base base limit m)
+          (fPixels V M n plus sat mul lt load put doc y right rgb arith (sorted y visible live)
+            inner after store x columns m resume)))
+
+# A min/max is one of its operands with the appropriate non-strict order.
+# Either witness is allowed on a tie, regardless of the code's tie policy.
+def FPick (V : Type1) (lt : V -> V -> Prop) (a b left right v : V) : Prop :=
+  forall (P : V -> Prop), (FLe V lt a b -> P left) -> (FLe V lt b a -> P right) -> P v
+def FMin (V : Type1) (lt : V -> V -> Prop) (a b v : V) : Prop := FPick V lt a b a b v
+def FMax (V : Type1) (lt : V -> V -> Prop) (a b v : V) : Prop := FPick V lt a b b a v
+
+# Clipped output is exactly the state of the nested fold over
+#   [x, x + min(stride - x, w)) x [max(y,top), y + min(height + top - y,h)).
+# Subtraction saturates. A reversed or empty interval has no actions.
+def FClippedCase (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc x y w h rgb : V) (mem out : M) (Q : Prop) : Prop :=
+  let top := load doc (n 0x78);
+  let edge := plus (load doc (n 0x50)) top;
+  forall (cols rows first : V),
+    FMin V lt (sat (load doc (n 0x48)) x) w cols ->
+    FMin V lt (sat edge y) h rows -> FMax V lt y top first ->
+    FillRect V M n plus sat mul lt load put doc x first (plus x cols) (plus y rows) rgb mem out -> Q
+
+def FillClipped (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc x y w h rgb : V) (mem out : M) : Prop :=
+  forall (Q : Prop), FClippedCase V M n plus sat mul lt load put doc x y w h rgb mem out Q -> Q
+
+# Choose a mathematical endpoint. The last argument to use constructs the
+# branch proof if that comparison is actually executed. A zero-width fill
+# need not read the scroll or height fields to satisfy the same spec.
+theorem fPick (V : Type1) (lt : V -> V -> Prop) (ord : FOrder V lt) (a b left right : V)
+    (P : V -> Prop) (Q : Prop)
+    (use : forall (v : V), FPick V lt a b left right v ->
+      (P v -> FChoice (lt a b) (P left) (P right)) -> Q) : Q :=
+  FOrder_dec V lt ord a b Q
+    (fun (less : lt a b) => use left
+      (fun (R : V -> Prop) (l : FLe V lt a b -> R left) (r : FLe V lt b a -> R right) =>
+        l (FOrder_weaken V lt ord a b less))
+      (fYes (lt a b) (P left) (P right) less))
+    (fun (ge : FLe V lt b a) => use right
+      (fun (R : V -> Prop) (l : FLe V lt a b -> R left) (r : FLe V lt b a -> R right) => r ge)
+      (fNo (lt a b) (P left) (P right) ge))
+
+theorem fEntry (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (k : V -> M -> Prop) (clip paint : FClip V M) (line : FLine V M) (fill : FFill V M)
+    (done : M -> Prop)
+    (vertical : FClose7 V M (fPart V M n plus sat mul lt load put k clip paint line fill done
+      (FClip V M) (ArchBody_brFill_clipY V (M -> Prop))) clip)
+    (ord : FOrder V lt) (doc x y w h rgb : V) (mem : M)
+    (ready : let top := load doc (n 0x78);
+      let stride := load doc (n 0x48);
+      let edge := plus (load doc (n 0x50)) top;
+      forall (c r first : V), FMin V lt (sat stride x) w c -> FMin V lt (sat edge y) h r ->
+        FMax V lt y top first -> FChoice (FEq V c (n 0x0)) (done mem)
+          (paint doc x first c rgb stride (plus y r) mem)) :
+    fPart V M n plus sat mul lt load put k clip paint line fill done
+      (FLine V M) (ArchBody_brFill V (M -> Prop)) doc x y w h rgb mem :=
+  let top := load doc (n 0x78);
+  let stride := load doc (n 0x48);
+  let rx := sat stride x;
+  let ry := sat (plus (load doc (n 0x50)) top) y;
+  let narrow := fun (c : V) => clip doc x y c h rgb stride mem;
+  let start := FChoice (lt rx w) (narrow rx) (narrow w);
+  fPick V lt ord rx w rx w narrow start
+    (fun (c : V) (cols : FMin V lt rx w c) (across : narrow c -> start) =>
+      let draw := fun (r first : V) => paint doc x first c rgb stride (plus y r) mem;
+      let begin := fun (r : V) => FChoice (lt y top) (draw r top) (draw r y);
+      let active := FChoice (lt ry h) (begin ry) (begin h);
+      let zero := FEq V c (n 0x0);
+      let test := FChoice zero (done mem) active;
+      across (vertical doc x y c h rgb stride mem
+        (fPick V lt ord ry h ry h begin test
+          (fun (r : V) (rows : FMin V lt ry h r) (down : begin r -> active) =>
+            fPick V lt ord y top top y (draw r) test
+              (fun (first : V) (hi : FMax V lt y top first) (place : draw r first -> begin r) =>
+                ready c r first cols rows hi test (fYes zero (done mem) active)
+                  (fun (nonzero : FNot zero) (run : draw r first) =>
+                    fNo zero (done mem) active nonzero (down (place run))))))))
+
+# brPixel itself, including all three guards and the read of Doc_pixels.
+# Its continuation receives the computed packed address, not a postulated
+# callback result. Outside the viewport the older clippedAddress law also
+# checks every zero-return branch for arbitrary handlers.
+def pixelExec (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc x y : V) (k : V -> M -> Prop) (mem : M) : Prop :=
+  fState V M n plus sat mul lt load put (FPixel V M) (ArchTotal_brPixel V M) doc x y k mem
+
+theorem fPixelInside (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc x y : V) (k : V -> M -> Prop) (mem : M)
+    (column : lt x (load doc (n 0x48))) (visible : FLe V lt (load doc (n 0x78)) y)
+    (row : lt (sat y (load doc (n 0x78))) (load doc (n 0x50)))
+    (post : k (fillAddress V n plus sat mul load doc x y) mem) :
+    pixelExec V M n plus sat mul lt load put doc x y k mem :=
+  let outside := k (n 0x0) mem;
+  let inside := k (fillAddress V n plus sat mul load doc x y) mem;
+  let top := load doc (n 0x78);
+  let valid := lt (sat y top) (load doc (n 0x50));
+  let inRow := FChoice valid inside outside;
+  let inColumn := FChoice (lt y top) outside inRow;
+  fYes (lt x (load doc (n 0x48))) inColumn outside column
+    (fNo (lt y top) outside inRow visible (fYes valid inside outside row post))
+
+# The chosen height may still describe an empty interval (for instance a
+# rectangle entirely above the scroll origin). Only in the live case do we
+# derive bounds for every row, call the real brPixel, rule out the null
+# branch and enter the nested iteration.
+theorem fPaint (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (k : V -> M -> Prop) (clip paint : FClip V M) (line : FLine V M) (fill : FFill V M)
+    (done : M -> Prop)
+    (begin : FClose7 V M (fPart V M n plus sat mul lt load put k clip paint line fill done
+      (FClip V M) (ArchBody_brFill_paint V (M -> Prop))) paint)
+    (enter : FClose6 V M (fPart V M n plus sat mul lt load put k clip paint line fill done
+      (FLine V M) (ArchBody_brFill_line V (M -> Prop))) line)
+    (write : FClose8 V M (fPart V M n plus sat mul lt load put k clip paint line fill done
+      (FFill V M) (ArchBody_brFill_fill V (M -> Prop))) fill)
+    (doc x y c r first rgb : V) (mem : M) (arith : FillArithmetic V n plus sat mul lt)
+    (surf : FillSurface V n plus sat mul lt load doc)
+    (cols : FLe V lt c (sat (load doc (n 0x48)) x))
+    (rows : FLe V lt r (sat (plus (load doc (n 0x50)) (load doc (n 0x78))) y))
+    (starts : FLe V lt y first) (visible : FLe V lt (load doc (n 0x78)) first)
+    (nonzero : FNot (FEq V c (n 0x0)))
+    (post : forall (out : M), FillRect V M n plus sat mul lt load put doc x first (plus x c) (plus y r) rgb mem out -> done out) :
+    paint doc x first c rgb (load doc (n 0x48)) (plus y r) mem :=
+  let z := n 0x0;
+  let one := n 0x1;
+  let ord := FArithmetic_order V z one plus sat mul lt arith;
+  let bounded := FArithmetic_bounded V z one plus sat mul lt arith;
+  let offset := FArithmetic_offset V z one plus sat mul lt arith;
+  let positive := FArithmetic_positive V z one plus sat mul lt arith;
+  let top := load doc (n 0x78);
+  let width := load doc (n 0x48);
+  let height := load doc (n 0x50);
+  let edge := plus height top;
+  let right := plus x c;
+  let bottom := plus y r;
+  let at := fillAddress V n plus sat mul load doc;
+  let start := line first (mul c (n 0x4)) rgb (mul width (n 0x4)) bottom;
+  let emit := fun (base : V) (m : M) => FChoice (FEq V base z) (done m) (start base m);
+  let pixel := pixelExec V M n plus sat mul lt load put doc x first emit mem;
+  let active := lt first bottom;
+  begin doc x first c rgb width bottom mem
+    (FOrder_dec V lt ord first bottom (FChoice active pixel (done mem))
+      (fun (live : active) => fYes active pixel (done mem) live
+        (surf pixel (fun (fits : FEq V (sat edge top) height)
+            (valid : forall (i j : V), lt i width -> lt (sat j top) height -> FNot (FEq V (at i j) z))
+            (strict : forall (i a j : V), lt i a -> FLe V lt a width -> lt (sat j top) height -> lt (at i j) (at a j)) =>
+          let span := positive x width c cols nonzero;
+          let across := bounded x width c cols span;
+          let down := bounded y edge r rows (FOrder_before V lt ord y first bottom starts live);
+          let column := FOrder_after V lt ord x right width span across;
+          let within := fun (j : V) (ge : FLe V lt top j) (ltEnd : lt j bottom) =>
+            fits (lt (sat j top)) (offset top j edge ge (FOrder_after V lt ord j bottom edge ltEnd down));
+          let row := within first visible live;
+          let sorted := fun (j : V) (ge : FLe V lt top j) (ltEnd : lt j bottom) (i : V) (ok : lt i right) =>
+            strict i right j ok across (within j ge ltEnd);
+          fPixelInside V M n plus sat mul lt load put doc x first emit mem column visible row
+            (fNo (FEq V (at x first) z) (done mem) (start (at x first) mem) (valid x first column row)
+              (fRows V M n plus sat mul lt load put k clip paint line fill done enter write arith
+                doc x c bottom rgb span sorted first live mem post visible)))))
+      (fun (empty : FNot active) =>
+        let next := fun (u : V) => plus u one;
+        let row := fun (j : V) => FSpan V M next lt
+          (fun (i : V) (m out : M) => FEq M (put (at i j) rgb m) out) right x;
+        fNo active pixel (done mem) empty (post mem (fEmpty V M next lt row bottom first mem empty))))
+
+# Closing the cut predicates needs only a one-store step and the two
+# inductions above. In particular post need not supply a span witness.
+# Taking k to require the returned zero and FillClipped itself therefore
+# gives total execution with exactly the specified sequence of writes.
+theorem fillTotal (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc x y w h rgb : V) (k : V -> M -> Prop) (mem : M)
+    (arith : FillArithmetic V n plus sat mul lt) (surf : FillSurface V n plus sat mul lt load doc)
+    (post : forall (out : M), FillClipped V M n plus sat mul lt load put doc x y w h rgb mem out -> k (n 0x0) out) :
+    fillExec V M n plus sat mul lt load put doc x y w h rgb k mem :=
+  fun (clip paint : FClip V M) (line : FLine V M) (fill : FFill V M) (done : M -> Prop) =>
+    let run := fPart V M n plus sat mul lt load put k clip paint line fill done;
+    let R := M -> Prop;
+    fun (vertical : FClose7 V M (run (FClip V M) (ArchBody_brFill_clipY V R)) clip)
+        (begin : FClose7 V M (run (FClip V M) (ArchBody_brFill_paint V R)) paint)
+        (enter : FClose6 V M (run (FLine V M) (ArchBody_brFill_line V R)) line)
+        (write : FClose8 V M (run (FFill V M) (ArchBody_brFill_fill V R)) fill)
+        (finish : forall (m : M), run R (ArchBody_brFill_done V R) m -> done m) =>
+      let z := n 0x0;
+      let one := n 0x1;
+      let next := fun (i : V) => plus i one;
+      let ord := FArithmetic_order V z one plus sat mul lt arith;
+      let alg := FArithmetic_algebra V z one plus sat mul lt arith;
+      let decrease := FArithmetic_decrease V z one plus sat mul lt arith;
+      let decide := FArithmetic_test V z one plus sat mul lt arith;
+      let irr := FOrder_irrefl V lt ord;
+      let le := FLe V lt;
+      let small := fun (a b v : V) (min : FMin V lt a b v) =>
+        min (fun (t : V) => le t a) (fun (ok : le a b) => irr a) (fun (ok : le b a) => ok);
+      let top := load doc (n 0x78);
+      let width := load doc (n 0x48);
+      let rx := sat width x;
+      let ry := sat (plus (load doc (n 0x50)) top) y;
+      fEntry V M n plus sat mul lt load put k clip paint line fill done vertical ord doc x y w h rgb mem
+        (fun (c r first : V) (cols : FMin V lt rx w c) (rows : FMin V lt ry h r) (hi : FMax V lt y top first) =>
+          let right := plus x c;
+          let bottom := plus y r;
+          let rect := FillRect V M n plus sat mul lt load put doc x first right bottom rgb mem;
+          let accept := fun (out : M) (trace : rect out) => finish out (post out
+            (fun (Q : Prop) (give : FClippedCase V M n plus sat mul lt load put doc x y w h rgb mem out Q) =>
+              give c r first cols rows hi trace));
+          let draw := paint doc x first c rgb width bottom mem;
+          let zero := FEq V c z;
+          decide c (FChoice zero (done mem) draw)
+            (fun (empty : zero) =>
+              let none := fun (bad : lt x right) => irr x
+                (FAlgebra_zero V z one plus mul alg x (lt x) (empty (fun (u : V) => lt x (plus x u)) bad));
+              let at := fillAddress V n plus sat mul load doc;
+              let action := fun (j i : V) (m out : M) => FEq M (put (at i j) rgb m) out;
+              let row := fun (j : V) => FSpan V M next lt (action j) right x;
+              let blank := fun (j : V) => fEmpty V M next lt (action j) right x mem none;
+              fYes zero (done mem) draw empty (accept mem
+                (fIdle V M one plus sat lt ord decrease bottom row mem blank first)))
+            (fun (nonzero : FNot zero) =>
+              let starts := hi (le y) (fun (ok : le y top) => ok) (fun (ok : le top y) => irr y);
+              let visible := hi (le top) (fun (ok : le y top) => irr top) (fun (ok : le top y) => ok);
+              fNo zero (done mem) draw nonzero (fPaint V M n plus sat mul lt load put k clip paint line fill done
+                begin enter write doc x y c r first rgb mem arith surf (small rx w c cols) (small ry h r rows)
+                  starts visible nonzero accept)))
+
+# Canvas specialization. Clip against the very same dimensions and scroll
+# read by the caller, including either zero dimension.
+theorem fillScreen (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc rgb : V) (k : V -> M -> Prop) (mem : M)
+    (arith : FillArithmetic V n plus sat mul lt) (surf : FillSurface V n plus sat mul lt load doc)
+    (post : forall (out : M), FillScreen V M n plus sat mul lt load put doc rgb mem out -> k (n 0x0) out) :
+    fillExec V M n plus sat mul lt load put doc (n 0x0) (load doc (n 0x78)) (load doc (n 0x48))
+      (load doc (n 0x50)) rgb k mem :=
+  let z := n 0x0;
+  let one := n 0x1;
+  let le := FLe V lt;
+  let alg := FArithmetic_algebra V z one plus sat mul lt arith;
+  let zero := FAlgebra_zero V z one plus mul alg;
+  let comm := FAlgebra_comm V z one plus mul alg;
+  let sub := FArithmetic_zero V z one plus sat mul lt arith;
+  let top := load doc (n 0x78);
+  let w := load doc (n 0x48);
+  let h := load doc (n 0x50);
+  let at := fillAddress V n plus sat mul load doc;
+  let rx := sat w z;
+  let ry := sat (plus h top) top;
+  let fits := surf (FEq V ry h)
+    (fun (height : FEq V ry h)
+        (valid : forall (i j : V), lt i w -> lt (sat j top) h -> FNot (FEq V (at i j) z))
+        (strict : forall (i a j : V), lt i a -> le a w -> lt (sat j top) h -> lt (at i j) (at a j)) => height);
+  fillTotal V M n plus sat mul lt load put doc z top w h rgb k mem arith surf
+    (fun (out : M) (run : FillClipped V M n plus sat mul lt load put doc z top w h rgb mem out) =>
+      let result := fun (right first rows : V) =>
+        FillRect V M n plus sat mul lt load put doc z first right (plus top rows) rgb mem out;
+      post out (run (result w top h)
+        (fun (c r first : V) (cols : FMin V lt rx w c) (rows : FMin V lt ry h r) (hi : FMax V lt top top first)
+            (trace : result (plus z c) first r) =>
+          let full := cols (fun (a : V) => FEq V a w) (fun (ok : le rx w) => sub w) (fun (ok : le w rx) => fRefl V w);
+          let all := rows (fun (a : V) => FEq V a h) (fun (ok : le ry h) => fits) (fun (ok : le h ry) => fRefl V h);
+          let same := fun (ok : le top top) => fRefl V top;
+          let start := hi (fun (a : V) => FEq V a top) same same;
+          let horizontal := fun (a : V) => result a first r;
+          all (result w top) (start (fun (a : V) => result w a r)
+            (zero w horizontal (comm z w horizontal (full (fun (a : V) => horizontal (plus z a)) trace)))))))
+
+# Complete brPixel contract for independent callers. The same input state
+# is passed to k in every branch, including when the base is not loaded.
+def PixelGoal (t : ArchTotalSig_brPixel) : Prop :=
+  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc x y : V) (k : V -> M -> Prop) (mem : M),
+    let width := load doc (n 0x48);
+    let top := load doc (n 0x78);
+    let live := lt (sat y top) (load doc (n 0x50));
+    let miss := k (n 0x0) mem;
+    FOrder V lt -> (FNot (lt x width) -> miss) -> (lt x width -> lt y top -> miss) ->
+    (lt x width -> FLe V lt top y -> FNot live -> miss) ->
+    (lt x width -> FLe V lt top y -> live -> k (fillAddress V n plus sat mul load doc x y) mem) ->
+    fState V M n plus sat mul lt load put (FPixel V M) (t V M) doc x y k mem
+
+theorem pixelTotal (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc x y : V) (k : V -> M -> Prop) (mem : M) (ord : FOrder V lt)
+    (right : FNot (lt x (load doc (n 0x48))) -> k (n 0x0) mem)
+    (above : lt x (load doc (n 0x48)) -> lt y (load doc (n 0x78)) -> k (n 0x0) mem)
+    (below : lt x (load doc (n 0x48)) -> FLe V lt (load doc (n 0x78)) y ->
+      FNot (lt (sat y (load doc (n 0x78))) (load doc (n 0x50))) -> k (n 0x0) mem)
+    (inside : lt x (load doc (n 0x48)) -> FLe V lt (load doc (n 0x78)) y ->
+      lt (sat y (load doc (n 0x78))) (load doc (n 0x50)) -> k (fillAddress V n plus sat mul load doc x y) mem) :
+    pixelExec V M n plus sat mul lt load put doc x y k mem :=
+  let w := load doc (n 0x48);
+  let top := load doc (n 0x78);
+  let h := load doc (n 0x50);
+  let row := sat y top;
+  let miss := k (n 0x0) mem;
+  let hit := k (fillAddress V n plus sat mul load doc x y) mem;
+  let onRow := FChoice (lt row h) hit miss;
+  let onColumn := FChoice (lt y top) miss onRow;
+  let goal := pixelExec V M n plus sat mul lt load put doc x y k mem;
+  let dec := FOrder_dec V lt ord;
+  dec x w goal
+    (fun (column : lt x w) =>
+      let test := fYes (lt x w) onColumn miss column;
+      dec y top goal
+        (fun (early : lt y top) => test (fYes (lt y top) miss onRow early (above column early)))
+        (fun (visible : FLe V lt top y) => dec row h goal
+          (fun (valid : lt row h) => fPixelInside V M n plus sat mul lt load put doc x y k mem
+            column visible valid (inside column visible valid))
+          (fun (late : FNot (lt row h)) => test (fNo (lt y top) miss onRow visible
+            (fNo (lt row h) hit miss late (below column visible late))))))
+    (fun (past : FNot (lt x w)) => fNo (lt x w) onColumn miss past (right past))
+
+# Frame rule. First prove preservation for an arbitrary invariant of the
+# state and a single coordinate action. In particular the lower bound is
+# carried across the tail, not assumed of every action unconditionally.
+theorem fKeep (V M : Type1) (one : V) (plus : V -> V -> V) (lt : V -> V -> Prop)
+    (ord : FOrder V lt) (advance : FNext V one plus lt) (P : M -> Prop)
+    (start stop : V) (act : V -> M -> M -> Prop)
+    (step : forall (i : V) (m mid : M), FLe V lt start i -> lt i stop -> act i m mid -> P m -> P mid)
+    (mem out : M) (trace : FSpan V M (fun (i : V) => plus i one) lt act stop start mem out) :
+    P mem -> P out :=
+  let at := fun (i : V) (m last : M) => FLe V lt start i -> P m -> P last;
+  trace at
+    (fun (i : V) (m : M) (end : FNot (lt i stop)) (ge : FLe V lt start i) (ok : P m) => ok)
+    (fun (i : V) (m mid last : M) (live : lt i stop) (now : act i m mid) (ih : at (plus i one) mid last)
+        (ge : FLe V lt start i) (ok : P m) =>
+      let forward := FOrder_before V lt ord start i (plus i one) ge (advance i stop live);
+      ih (FOrder_weaken V lt ord start (plus i one) forward) (step i m mid ge live now ok))
+    (FOrder_irrefl V lt ord start)
+
+# Translate a coordinate in a clipped span back to the original request
+# and the viewport. This does not require x+w or y+h to be representable.
+theorem fWithin (V : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (arith : FillArithmetic V n plus sat mul lt)
+    (x edge w c i : V) (clipped : FMin V lt (sat edge x) w c)
+    (ge : FLe V lt x i) (ltEnd : lt i (plus x c)) (Q : Prop)
+    (both : lt i edge -> lt (sat i x) w -> Q) : Q :=
+  let z := n 0x0;
+  let one := n 0x1;
+  let ord := FArithmetic_order V z one plus sat mul lt arith;
+  let cancel := FArithmetic_cancel V z one plus sat mul lt arith;
+  let offset := FArithmetic_offset V z one plus sat mul lt arith;
+  let bounded := FArithmetic_bounded V z one plus sat mul lt arith;
+  let le := FLe V lt;
+  let room := sat edge x;
+  let fits := clipped (fun (a : V) => le a room)
+    (fun (ok : le room w) => FOrder_irrefl V lt ord room) (fun (ok : le w room) => ok);
+  let requested := clipped (fun (a : V) => le a w)
+    (fun (ok : le room w) => ok) (fun (ok : le w room) => FOrder_irrefl V lt ord w);
+  let live := FOrder_before V lt ord x i (plus x c) ge ltEnd;
+  let delta := cancel x c live (lt (sat i x)) (offset x i (plus x c) ge ltEnd);
+  both (FOrder_after V lt ord i (plus x c) edge ltEnd (bounded x edge c fits live))
+    (FOrder_after V lt ord (sat i x) c w delta requested)
+
+theorem fKeepClipped (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc x y w h rgb : V) (mem out : M) (arith : FillArithmetic V n plus sat mul lt)
+    (trace : FillClipped V M n plus sat mul lt load put doc x y w h rgb mem out)
+    (P : M -> Prop)
+    (keep : let top := load doc (n 0x78);
+      forall (i j : V) (m : M), FLe V lt x i -> lt (sat i x) w -> FLe V lt y j -> lt (sat j y) h ->
+        lt i (load doc (n 0x48)) -> FLe V lt top j -> lt j (plus (load doc (n 0x50)) top) ->
+        P m -> P (put (fillAddress V n plus sat mul load doc i j) rgb m)) : P mem -> P out :=
+  let z := n 0x0;
+  let one := n 0x1;
+  let ord := FArithmetic_order V z one plus sat mul lt arith;
+  let advance := FArithmetic_next V z one plus sat mul lt arith;
+  let preserve := fKeep V M one plus lt ord advance P;
+  let within := fWithin V n plus sat mul lt arith;
+  let le := FLe V lt;
+  let irr := FOrder_irrefl V lt ord;
+  let top := load doc (n 0x78);
+  let width := load doc (n 0x48);
+  let edge := plus (load doc (n 0x50)) top;
+  let at := fillAddress V n plus sat mul load doc;
+  let act := fun (j i : V) (m mid : M) => FEq M (put (at i j) rgb m) mid;
+  trace (P mem -> P out)
+    (fun (c r first : V) (cols : FMin V lt (sat width x) w c) (rows : FMin V lt (sat edge y) h r)
+        (hi : FMax V lt y top first)
+        (rect : FillRect V M n plus sat mul lt load put doc x first (plus x c) (plus y r) rgb mem out) =>
+      let right := plus x c;
+      let bottom := plus y r;
+      let row := fun (j : V) => FSpan V M (fun (i : V) => plus i one) lt (act j) right x;
+      let start := hi (le y) (fun (a : le y top) => a) (fun (a : le top y) => irr y);
+      let visible := hi (le top) (fun (a : le y top) => irr top) (fun (a : le top y) => a);
+      preserve first bottom row
+        (fun (j : V) (m mid : M) (lo : le first j) (live : lt j bottom) (pixels : row j m mid) =>
+          let lower := fun (a : V) (ge : le a first) (bad : lt j a) => lo (FOrder_after V lt ord j a first bad ge);
+          let dy := lower y start;
+          within y edge h r j rows dy live (P m -> P mid)
+            (fun (onScreen : lt j edge) (inHeight : lt (sat j y) h) =>
+              preserve x right (act j)
+                (fun (i : V) (a b : M) (dx : le x i) (ok : lt i right) (store : act j i a b) =>
+                  within x width w c i cols dx ok (P a -> P b)
+                    (fun (onRow : lt i width) (inWidth : lt (sat i x) w) (pre : P a) =>
+                      store P (keep i j a dx inWidth dy inHeight onRow (lower top visible) onScreen pre)))
+                m mid pixels)) mem out rect)
+
+# A byte observer need only obey the ordinary frame law of *one* store32:
+# bytes not at offsets 0..3 from the store address are unchanged. The
+# frame theorem lifts that fact to the geometric intersection, not to a
+# set of addresses defined in terms of whatever the program happened to do.
+def FSeparate (V : Type1) (n : RenderWord -> V) (plus : V -> V -> V) (lt : V -> V -> Prop)
+    (p byte : V) : Prop := forall (i : V), lt i (n 0x4) -> FNot (FEq V (plus p i) byte)
+
+def FStoreFrame (V M : Type1) (n : RenderWord -> V) (plus : V -> V -> V) (lt : V -> V -> Prop)
+    (put : V -> V -> M -> M) (read : V -> M -> V) : Prop :=
+  forall (p color byte : V) (m : M), FSeparate V n plus lt p byte ->
+    FEq V (read byte m) (read byte (put p color m))
+
+def FillOutside (V : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (doc x y w h byte : V) : Prop :=
+  let top := load doc (n 0x78);
+  forall (i j : V), FLe V lt x i -> lt (sat i x) w -> FLe V lt y j -> lt (sat j y) h ->
+    lt i (load doc (n 0x48)) -> FLe V lt top j -> lt j (plus (load doc (n 0x50)) top) ->
+    FSeparate V n plus lt (fillAddress V n plus sat mul load doc i j) byte
+
+def FillUnchanged (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc x y w h : V) (mem out : M) : Prop :=
+  forall (read : V -> M -> V), FStoreFrame V M n plus lt put read ->
+    forall (byte : V), FillOutside V n plus sat mul lt load doc x y w h byte ->
+      FEq V (read byte mem) (read byte out)
+
+def FillResult (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc x y w h rgb : V) (mem : M) (ret : V) (out : M) : Prop :=
+  forall (Q : Prop),
+    (FEq V ret (n 0x0) -> FillClipped V M n plus sat mul lt load put doc x y w h rgb mem out ->
+      FillUnchanged V M n plus sat mul lt load put doc x y w h mem out -> Q) -> Q
+
+def FillGoal (t : ArchTotalSig_brFill) : Prop :=
+  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (doc x y w h rgb : V) (mem : M),
+    FillArithmetic V n plus sat mul lt -> FillSurface V n plus sat mul lt load doc ->
+    runFill t V M n plus sat mul lt load put doc x y w h rgb
+      (FillResult V M n plus sat mul lt load put doc x y w h rgb mem) mem
+
+def FillFrame : Prop := FillGoal ArchTotal_brFill
+
+theorem fillFrame : FillFrame :=
+  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+      (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+      (doc x y w h rgb : V) (mem : M) (arith : FillArithmetic V n plus sat mul lt)
+      (surf : FillSurface V n plus sat mul lt load doc) =>
+    let le := FLe V lt;
+    let top := load doc (n 0x78);
+    let width := load doc (n 0x48);
+    let edge := plus (load doc (n 0x50)) top;
+    let at := fillAddress V n plus sat mul load doc;
+    let trace := FillClipped V M n plus sat mul lt load put doc x y w h rgb mem;
+    let frame := FillUnchanged V M n plus sat mul lt load put doc x y w h mem;
+    let post := FillResult V M n plus sat mul lt load put doc x y w h rgb mem;
+    fillTotal V M n plus sat mul lt load put doc x y w h rgb post mem arith surf
+      (fun (out : M) (run : trace out) (Q : Prop)
+          (give : FEq V (n 0x0) (n 0x0) -> trace out -> frame out -> Q) =>
+        give (fRefl V (n 0x0)) run
+          (fun (read : V -> M -> V) (single : FStoreFrame V M n plus lt put read) (byte : V)
+              (apart : FillOutside V n plus sat mul lt load doc x y w h byte) =>
+            let same := FEq V (read byte mem);
+            fKeepClipped V M n plus sat mul lt load put doc x y w h rgb mem out arith run
+              (fun (m : M) => same (read byte m))
+              (fun (i j : V) (m : M) (a : le x i) (b : lt (sat i x) w) (c : le y j) (d : lt (sat j y) h)
+                  (e : lt i width) (f : le top j) (g : lt j edge) =>
+                single (at i j) rgb byte m (apart i j a b c d e f g) same)
+              (fRefl V (read byte mem))))

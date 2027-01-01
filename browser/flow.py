@@ -219,6 +219,14 @@ def _module(path):
     digest = hashlib.sha256(path.stem.encode() + b"\0" + raw + b"\0")
     constants = {}
     headers = [line[2:] for line in source.splitlines() if line.startswith("# law ")]
+    # These are independent claims, never inferred from the body or call graph.
+    claims = [line[2:] for line in source.splitlines() if line.startswith("# compose ")]
+    links = {}
+    for claim in claims:
+        fields = claim.split()
+        if len(fields) < 4 or fields[1] in links:
+            raise ValueError(f"{path}: malformed or repeated composition: {claim}")
+        links[fields[1]] = claim
     rows = (line.partition("#")[0].split() for line in source.splitlines())
     lines = (words for words in rows if words)
     for words in lines:
@@ -245,6 +253,10 @@ def _module(path):
                 procs.append(Procedure(name, params, lines, constants))
             case ["machine", *_]:
                 raise ValueError(f"{path}: only ordinary procedures are supported")
+    for proc in procs:
+        proc.composition = links.pop(proc.name, None)
+    if links:
+        raise ValueError(f"{path}: composition for unknown procedure {next(iter(links))}")
     return headers, procs
 
 
@@ -278,7 +290,10 @@ def candidate(modules: list[pathlib.Path]) -> str:
     rows = ["architecture 2"]
     for headers, group in groups:
         rows.extend(headers)
-        rows.extend(p.render(total[p.name]) for p in group)
+        for p in group:
+            rows.append(p.render(total[p.name]))
+            if p.composition:
+                rows.append(p.composition)
     return "\n".join(rows) + "\n"
 
 
