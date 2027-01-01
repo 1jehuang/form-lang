@@ -1,0 +1,83 @@
+import PaintReflect
+
+# The inputs are captured before either call, from the same byte map.
+# The loop uses the word sum, not a pre-existing Doc_bottom field.
+def tqDoc (d : Nat) (m : SpMap) (i : Nat) : Nat := srLoad m (swAdd d i) eight
+def tqDraw (d : Nat) (m : SpMap) : Nat := tqDoc d m ib58
+def tqCount (d : Nat) (m : SpMap) : Nat := tqDoc d m ib68
+def tqWidth (d : Nat) (m : SpMap) : Nat := tqDoc d m ib48
+def tqHeight (d : Nat) (m : SpMap) : Nat := tqDoc d m ib50
+def tqScroll (d : Nat) (m : SpMap) : Nat := tqDoc d m ib78
+def tqBottom (d : Nat) (m : SpMap) : Nat := swAdd (tqScroll d m) (tqHeight d m)
+
+# A call exposes its arguments, current RAM and actual continuation. No
+# return, frame condition or success is implicit in either callback.
+def TqResume : Type := Nat -> SpMap -> Prop
+def TqCanvas : Type := Nat -> SpMap -> TqResume -> Prop
+def TqFill : Type := Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> SpMap -> TqResume -> Prop
+def TqLoop : Type := Nat -> Nat -> Nat -> Nat -> Nat -> SpMap -> Prop
+
+def TqAfterFill (d : Nat) (m : SpMap) (loop : TqLoop) (ignored : Nat) (out : SpMap) : Prop :=
+  loop d (tqDraw d m) (tqCount d m) (tqScroll d m) (tqBottom d m) out
+
+def TqAfterCanvas (d : Nat) (m : SpMap) (fill : TqFill) (loop : TqLoop) (color : Nat) (u : SpMap) : Prop :=
+  fill d zero (tqScroll d m) (tqWidth d m) (tqHeight d m) color u (TqAfterFill d m loop)
+
+def TqPlan (d : Nat) (m : SpMap) (canvas : TqCanvas) (fill : TqFill) (loop : TqLoop) : Prop :=
+  canvas d m (TqAfterCanvas d m fill loop)
+
+# Observing each read makes even a dead load or a reordered pair visible.
+# The observer cannot choose the loaded value or change the memory.
+def TqNote : Type := Nat -> Nat -> SpMap -> Prop -> Prop
+def TqReads (d : Nat) (m : SpMap) (note : TqNote) (next : Prop) : Prop :=
+  note d ib58 m (note d ib68 m (note d ib48 m (note d ib50 m (note d ib78 m next))))
+
+def tqResumeAt (k : Av -> PxMem -> Prop) (v : Nat) (u : SpMap) : Prop := k (av v) (pxMem u)
+
+def TqObserved (d : Nat) (m : SpMap) (note : TqNote) (canvas : TqCanvas) (fill : TqFill) (loop : TqLoop) : Prop :=
+  let reject := fun (s : PxMem) => FFalse;
+  let ret := fun (a : Av) => reject;
+  let test := fun (a b : Av) (t f : PxMem -> Prop) => reject;
+  let forbid := fun (a b : Av) (k : Av -> PxMem -> Prop) => reject;
+  let store := fun (a b c : Av) (k : PxMem -> Prop) => reject;
+  let read := fun (a i : Av) (k : Av -> PxMem -> Prop) (s : PxMem) =>
+    note (avN a) (avN i) (s Nat) (k (pxSnapshot (s Nat) a i) s);
+  let first := fun (a : Av) (k : Av -> PxMem -> Prop) (s : PxMem) => canvas (avN a) (s Nat) (tqResumeAt k);
+  let second := fun (a b c e f g : Av) (k : Av -> PxMem -> Prop) (s : PxMem) =>
+    fill (avN a) (avN b) (avN c) (avN e) (avN f) (avN g) (s Nat) (tqResumeAt k);
+  let enter := fun (a b c e f : Av) (s : PxMem) => loop (avN a) (avN b) (avN c) (avN e) (avN f) (s Nat);
+  let skip := fun (a b c e f : Av) => reject;
+  ArchBody_brPaint Av (PxMem -> Prop) avLit ret test test
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) forbid forbid forbid forbid forbid read
+    store store store store first second forbid enter skip (av d) (pxMem m)
+
+# Conversion through the approved entry checks the read order, both call
+# sites and their continuations up to the first jump to loop, not skip.
+theorem tqPrefix (d : Nat) (m : SpMap) (note : TqNote) (canvas : TqCanvas) (fill : TqFill) (loop : TqLoop)
+    (P : Prop -> Prop) (h : P (TqReads d m note (TqPlan d m canvas fill loop))) :
+    P (TqObserved d m note canvas fill loop) := h
+
+def tqSilent (d i : Nat) (m : SpMap) (next : Prop) : Prop := next
+def TqExec (d : Nat) (m : SpMap) (canvas : TqCanvas) (fill : TqFill) (loop : TqLoop) : Prop :=
+  TqObserved d m tqSilent canvas fill loop
+
+theorem tqInvoke (d : Nat) (m : SpMap) (canvas : TqCanvas) (fill : TqFill) (loop : TqLoop) :
+    TqPlan d m canvas fill loop -> TqExec d m canvas fill loop :=
+  tqPrefix d m tqSilent canvas fill loop (fun (p : Prop) => p)
+
+theorem tqInputs (d : Nat) (m : SpMap) (canvas : TqCanvas) (fill : TqFill) (loop : TqLoop) :
+    TqExec d m canvas fill loop -> TqPlan d m canvas fill loop :=
+  let plan := TqPlan d m canvas fill loop;
+  tqPrefix d m tqSilent canvas fill loop (fun (p : Prop) => p -> plan) (fun (h : plan) => h)
+
+# Specialize to two supplied return rules. Only the actual canvas value
+# becomes ink. Fill's value is dead, but its post-map reaches the loop.
+theorem tqResume (d : Nat) (m : SpMap) (canvas : TqCanvas) (fill : TqFill) (loop : TqLoop)
+    (color : Nat) (u : SpMap) (result : Nat) (out : SpMap)
+    (first : forall (k : TqResume), k color u -> canvas d m k)
+    (second : forall (k : TqResume), k result out ->
+      fill d zero (tqScroll d m) (tqWidth d m) (tqHeight d m) color u k)
+    (enter : loop d (tqDraw d m) (tqCount d m) (tqScroll d m) (tqBottom d m) out) :
+    TqExec d m canvas fill loop :=
+  tqInvoke d m canvas fill loop (first (TqAfterCanvas d m fill loop) (second (TqAfterFill d m loop) enter))

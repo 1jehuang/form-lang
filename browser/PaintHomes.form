@@ -1,0 +1,102 @@
+import CssTypes
+import PaintArgs
+import StackWords
+import ByteRam
+
+# All five fields refer to the original Doc, even though their machine
+# reads are interleaved with stores. The sum uses the machine word ADD.
+def tuDoc (r m : SpMap) (i : Nat) : Nat := srLoad m (swAdd (r four) i) eight
+def tuDraw (r m : SpMap) : Nat := tuDoc r m ib58
+def tuCount (r m : SpMap) : Nat := tuDoc r m ib68
+def tuWidth (r m : SpMap) : Nat := tuDoc r m ib48
+def tuHeight (r m : SpMap) : Nat := tuDoc r m ib50
+def tuScroll (r m : SpMap) : Nat := tuDoc r m ib78
+def tuBottom (r m : SpMap) : Nat := swAdd (tuScroll r m) (tuHeight r m)
+def tuSp (r : SpMap) : Nat := swSub (tzBase r) ib60
+
+# Up to site 24 the only writes are at RBP through RBP-56 inclusive.
+# Separation is bytewise, not just inequality of starting addresses.
+def TuOutside (fp q : Nat) : Prop := forall (i : Nat), Le i ib38 -> SrOutside q (swSub fp i) eight
+def TuField (r : SpMap) (off : Nat) : Prop :=
+  forall (i : Nat), Le i ib38 -> BlApart (swAdd (r four) off) (swSub (tzBase r) i)
+def TuFrame (fp : Nat) (m u : SpMap) : Prop := forall (q : Nat), TuOutside fp q -> Eq Nat (u q) (m q)
+
+structure TuEntry (r m : SpMap) : Prop where
+  room : Le ib68 (r seven);
+  rsp : Lt (r seven) swBase;
+  rbp : Lt (r eight) swBase;
+  doc : Lt (r four) swBase;
+  bytes : BlBytes m;
+  draw : TuField r ib58;
+  count : TuField r ib68;
+  width : TuField r ib48;
+  height : TuField r ib50;
+  scroll : TuField r ib78
+
+structure TuLayout (fp : Nat) : Prop where
+  room : Le ib60 fp;
+  fit : Lt fp swBase
+
+structure TuLive (r m u : SpMap) : Prop where
+  bytes : BlBytes u;
+  saved : Eq Nat (srLoad u (tzBase r) eight) (r eight);
+  frame : TuFrame (tzBase r) m u
+
+def tuHome (fp : Nat) (u : SpMap) (i : Nat) : Nat := srLoad u (swSub fp i) eight
+def tuPut (fp : Nat) (u : SpMap) (i v : Nat) : SpMap := srStore u (swSub fp i) eight v
+
+structure TuHomes (r m u : SpMap) : Prop where
+  saved : Eq Nat (srLoad u (tzBase r) eight) (r eight);
+  doc : Eq Nat (tuHome (tzBase r) u ib08) (r four);
+  draw : Eq Nat (tuHome (tzBase r) u ib10) (tuDraw r m);
+  count : Eq Nat (tuHome (tzBase r) u ib18) (tuCount r m);
+  width : Eq Nat (tuHome (tzBase r) u ib20) (tuWidth r m);
+  height : Eq Nat (tuHome (tzBase r) u ib28) (tuHeight r m);
+  scroll : Eq Nat (tuHome (tzBase r) u ib30) (tuScroll r m);
+  bottom : Eq Nat (tuHome (tzBase r) u ib38) (tuBottom r m)
+
+theorem tuLayout (r m : SpMap) (entry : TuEntry r m) : TuLayout (tzBase r) :=
+  let fit := TuEntry_rsp r m entry;
+  TuLayout_mk (tzBase r) (sgLower (r seven) eight ib60 (TuEntry_room r m entry) fit)
+    (sgBound (r seven) eight fit)
+
+theorem tuGap (fp : Nat) (layout : TuLayout fp) (i j : Nat) (gap : Le (add i eight) j) (hi : Le j ib60) :
+    BlApart (swSub fp i) (swSub fp j) :=
+  sgApart fp i j (le_trans j ib60 fp hi (TuLayout_room fp layout)) (TuLayout_fit fp layout) gap
+
+theorem tuPush (r m : SpMap) (entry : TuEntry r m) : TuLive r m (tzPushed r m) :=
+  let fp := tzBase r;
+  let base := sgZero fp (TuLayout_fit fp (tuLayout r m entry));
+  TuLive_mk r m (tzPushed r m) (blByteStore m (TuEntry_bytes r m entry) fp eight (r eight))
+    (brRead m fp (r eight) (TuEntry_rbp r m entry))
+    (fun (q : Nat) (miss : TuOutside fp q) => srStore_outside m q eight fp (r eight)
+      (base (fun (a : Nat) => SrOutside q a eight) (miss zero decide)))
+
+theorem tuStore (r m : SpMap) (layout : TuLayout (tzBase r)) (u : SpMap) (live : TuLive r m u)
+    (i x : Nat) (lo : Le eight i) (hi : Le i ib38) : TuLive r m (tuPut (tzBase r) u i x) :=
+  let fp := tzBase r;
+  let a := swSub fp i;
+  let safe := sgZero fp (TuLayout_fit fp layout) (fun (p : Nat) => BlApart p a)
+    (tuGap fp layout zero i lo (le_trans i ib38 ib60 hi decide));
+  TuLive_mk r m (tuPut fp u i x) (blByteStore u (TuLive_bytes r m u live) a eight x)
+    (blMiss u fp a x (r eight) safe (TuLive_saved r m u live))
+    (fun (q : Nat) (miss : TuOutside fp q) => trans Nat (tuPut fp u i x q) (u q) (m q)
+      (srStore_outside u q eight a x (miss i hi)) (TuLive_frame r m u live q miss))
+
+theorem tuField (r m u : SpMap) (live : TuLive r m u) (off : Nat) (safe : TuField r off) :
+    Eq Nat (srLoad u (swAdd (r four) off) eight) (tuDoc r m off) :=
+  let a := swAdd (r four) off;
+  bdLocal u m a eight (fun (j : Nat) (small : Lt j eight) => TuLive_frame r m u live (add a j)
+    (fun (i : Nat) (hi : Le i ib38) => safe i hi j small))
+
+theorem tuKeep (fp : Nat) (layout : TuLayout fp) (u : SpMap) (j x i y : Nat)
+    (gap : Le (add i eight) j) (hi : Le j ib60) (prior : Eq Nat (tuHome fp u i) y) :
+    Eq Nat (tuHome fp (tuPut fp u j x) i) y :=
+  blMiss u (swSub fp i) (swSub fp j) x y (tuGap fp layout i j gap hi) prior
+
+theorem tuNew (fp : Nat) (u : SpMap) (i x : Nat) (fit : Lt x swBase) :
+    Eq Nat (tuHome fp (tuPut fp u i x) i) x := brRead u (swSub fp i) x fit
+
+theorem tuSum (scroll height : Nat) : Lt (swAdd scroll height) swBase :=
+  let a := swBits (add scroll height);
+  blClip a (leb (nlen a) swWidth) (fun (h : LenOk swWidth a) => h)

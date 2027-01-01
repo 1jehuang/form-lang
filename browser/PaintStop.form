@@ -1,0 +1,69 @@
+import PaintFrame
+import PaintCount
+
+# Only a real, matching RET can discharge this postcondition. On an
+# empty logical stack pyEnd instead halts on the selected RET site.
+def TmReturned (chain : NList) (fp d : Nat) (m world : SpMap) (z : SpConfig) : Prop :=
+  let e := paintError d m;
+  let out := gdRam z;
+  forall (Q : Prop), (forall (v : SpMap), Eq SpConfig z (pyEnd (pyPC e) chain v out world) ->
+    Eq Nat (v zero) (paintResult e) -> Eq Nat (v eight) (srLoad m fp eight) ->
+    Eq Nat (v seven) (swAdd (swAdd fp eight) eight) -> TmLive fp m out -> Q) -> Q
+
+theorem tmValue (err : Nat) : Eq Nat (pyValue err) (paintResult err) :=
+  nat_cases err (fun (e : Nat) => Eq Nat (pyValue e) (paintResult e)) (eq_refl one) (fun (k : Nat) => eq_refl zero)
+
+theorem tmReturned (r m u world : SpMap) (layout : TmLayout (r eight)) (d : Nat) (live : TmLive (r eight) m u)
+    (chain : NList) : TmReturned chain (r eight) d m world
+      (pyEnd (pyPC (paintError d m)) chain (pyRegs r u d (paintError d m)) u world) :=
+  let fp := r eight;
+  let err := paintError d m;
+  let pc := pyPC err;
+  let a := pyRegs r u d err;
+  let z := pyEnd pc chain a u world;
+  let out := gdRam z;
+  let saved := tmRead fp m u live fp (sgZero fp (tmFit fp layout) (TmField fp) (tmHigh fp layout zero decide));
+  let same := siListInd (fun (l : NList) => Eq SpMap (gdRam (pyEnd pc l a u world)) u) (refl SpMap u)
+    (fun (next : Nat) (tail : NList) (ih : Eq SpMap (gdRam (pyEnd pc tail a u world)) u) => refl SpMap u) chain;
+  fun (Q : Prop) (give : forall (v : SpMap), Eq SpConfig z (pyEnd pc chain v out world) ->
+      Eq Nat (v zero) (paintResult err) -> Eq Nat (v eight) (srLoad m fp eight) ->
+      Eq Nat (v seven) (swAdd (swAdd fp eight) eight) -> TmLive fp m out -> Q) =>
+    give a (symm SpMap out u same (fun (x : SpMap) => Eq SpConfig z (pyEnd pc chain a x world)) (refl SpConfig z))
+      (trans Nat (a zero) (pyValue err) (paintResult err) (pyRax r u d err) (tmValue err))
+      (trans Nat (a eight) (srLoad u fp eight) (srLoad m fp eight) (pyRbp r u d err) saved)
+      (pyRsp r u d err) (symm SpMap out u same (TmLive fp m) live)
+
+theorem tmJoin (step : SpStep) (n k : Nat) (c d : SpConfig) (P : SpConfig -> Prop)
+    (run : BlAfter step (fun (z : SpConfig) => Eq SpConfig z d) n c) (next : BlAfter step P k d) :
+    BlAfter step P (add k n) c :=
+  rtJoin step n k c (fun (z : SpConfig) => Eq SpConfig z d) P run
+    (fun (z : SpConfig) (eq : Eq SpConfig z d) => symm SpConfig z d eq (BlAfter step P k) next)
+
+# m is the map on entering the draw loop, u the live bytes when n
+# reaches zero. Read Doc_error there, store it once, then reload it.
+theorem tmZero (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru) (ip : SpMap) (raw : SpEval)
+    (env : SpEnv) (chain : NList) (r m u world : SpMap) (layout : TmLayout (r eight)) (bytes : BlBytes m)
+    (live : TmLive (r eight) m u) (link : PyLink chain ip (r eight) m)
+    (d : Nat) (doc : Eq Nat (tmHome (r eight) m eight) d) (safe : TmField (r eight) (swAdd d ib40))
+    (done : Eq Nat (tmHome (r eight) u ib18) zero) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (TmReturned chain (r eight) d m world)
+      ib0e (blAtSite chain ib21 r u world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let fp := r eight;
+  let a := pyCountRegs r zero;
+  let err := paintError d m;
+  let v := pyMem a u err;
+  let mid := blAtSite chain ib45 a u world;
+  let post := TmReturned chain fp d m world;
+  let edge := pyCountZero code ca fi ru sites ip raw env chain r u world done;
+  let reload := trans Nat (tmHome fp u eight) (tmHome fp m eight) d
+    (tmRead fp m u live (tmSlot fp eight) (tmHigh fp layout eight decide)) doc;
+  let read := tmRead fp m u live (swAdd d ib40) safe;
+  let home := brRead u (tmSlot fp ib58) err (blWords m bytes (swAdd d ib40));
+  let stored := tmLive fp m u live ib58 err
+    (fun (P : Nat -> Prop) (j : P ib10) (n : P ib18) (y : P ib40) (h : P ib48) (e : P ib58) => e);
+  let outer := tmLink fp layout ip m v stored chain link;
+  let last := pyExit code ca fi ru sites ip raw env chain a u world d err reload read home outer;
+  let end := pyEnd (pyPC err) chain (pyRegs a v d err) v world;
+  tmJoin step four ib0a (blAtSite chain ib21 r u world) mid post edge
+    (symm SpConfig (shFinal (spRun step ib0a mid)) end last post (tmReturned a m v world layout d stored chain))

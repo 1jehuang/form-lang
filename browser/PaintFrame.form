@@ -1,0 +1,89 @@
+import PaintReflect
+import PaintExit
+import StackWords
+import ByteRam
+
+# Starting at the draw loop, the only writable homes on a culled path
+# are cursor, count, y, extent, and error. The entry inputs to this loop
+# stay on the original map m, not on a fresh record stream.
+def TmWrite (i : Nat) : Prop := forall (P : Nat -> Prop), P ib10 -> P ib18 -> P ib40 -> P ib48 -> P ib58 -> P i
+def tmSlot (fp i : Nat) : Nat := swSub fp i
+def tmHome (fp : Nat) (u : SpMap) (i : Nat) : Nat := srLoad u (tmSlot fp i) eight
+def tmPut (fp : Nat) (u : SpMap) (i x : Nat) : SpMap := srStore u (tmSlot fp i) eight x
+def TmOutside (fp q : Nat) : Prop := forall (i : Nat), TmWrite i -> SrOutside q (tmSlot fp i) eight
+def TmField (fp a : Nat) : Prop := forall (i : Nat), TmWrite i -> BlApart a (tmSlot fp i)
+def TmFrame (fp : Nat) (m u : SpMap) : Prop := forall (q : Nat), TmOutside fp q -> Eq Nat (u q) (m q)
+def TmLive (fp : Nat) (m u : SpMap) : Prop := And (BlBytes u) (TmFrame fp m u)
+def TmLayout (fp : Nat) : Prop := And (Le ib58 fp) (Lt (add fp eight) swBase)
+
+theorem tmInitial (fp : Nat) (m : SpMap) (bytes : BlBytes m) : TmLive fp m m :=
+  @and_intro (BlBytes m) (TmFrame fp m m) bytes (fun (q : Nat) (miss : TmOutside fp q) => eq_refl (m q))
+
+theorem tmLive (fp : Nat) (m u : SpMap) (live : TmLive fp m u) (i x : Nat) (write : TmWrite i) :
+    TmLive fp m (tmPut fp u i x) :=
+  let v := tmPut fp u i x;
+  let bytes := @and_left (BlBytes u) (TmFrame fp m u) live;
+  let frame := @and_right (BlBytes u) (TmFrame fp m u) live;
+  @and_intro (BlBytes v) (TmFrame fp m v) (blByteStore u bytes (tmSlot fp i) eight x)
+    (fun (q : Nat) (miss : TmOutside fp q) => trans Nat (v q) (u q) (m q)
+      (srStore_outside u q eight (tmSlot fp i) x (miss i write)) (frame q miss))
+
+theorem tmRead (fp : Nat) (m u : SpMap) (live : TmLive fp m u) (a : Nat) (safe : TmField fp a) :
+    Eq Nat (srLoad u a eight) (srLoad m a eight) :=
+  let frame := @and_right (BlBytes u) (TmFrame fp m u) live;
+  bdLocal u m a eight (fun (j : Nat) (hi : Lt j eight) =>
+    frame (add a j) (fun (i : Nat) (write : TmWrite i) => safe i write j hi))
+
+theorem tmBound (fp i : Nat) (layout : TmLayout fp) (small : Le i ib58) : Le i fp :=
+  le_trans i ib58 fp small (@and_left (Le ib58 fp) (Lt (add fp eight) swBase) layout)
+
+theorem tmFit (fp : Nat) (layout : TmLayout fp) : Lt fp swBase :=
+  le_trans (succ fp) (succ (add fp eight)) swBase (le_add_r fp eight)
+    (@and_right (Le ib58 fp) (Lt (add fp eight) swBase) layout)
+
+theorem tmGap (fp : Nat) (layout : TmLayout fp) (i j : Nat) (gap : Le (add i eight) j) (hi : Le j ib58) :
+    BlApart (tmSlot fp i) (tmSlot fp j) := sgApart fp i j (tmBound fp j layout hi) (tmFit fp layout) gap
+
+theorem tmReverse (a b : Nat) (apart : BlApart a b) : BlApart b a :=
+  fun (i : Nat) (hi : Lt i eight) (j : Nat) (hj : Lt j eight) =>
+    let x := add b i;
+    let y := add a j;
+    bit_cases (beq x y) (Same (beq x y) no)
+      (fun (hit : Holds (beq x y)) => beq_sound x y hit (fun (n : Nat) => Same (beq x n) no)
+        (symm Nat x y (beq_sound x y hit) (fun (n : Nat) => Same (beq n x) no) (apart j hj i hi)))
+      (fun (miss : Same (beq x y) no) => miss)
+
+theorem tmHigh (fp : Nat) (layout : TmLayout fp) (i : Nat) (hi : Le (add i eight) ib10) :
+    TmField fp (tmSlot fp i) :=
+  let P := fun (j : Nat) => BlApart (tmSlot fp i) (tmSlot fp j);
+  let get := fun (j : Nat) (lo : Le ib10 j) (small : Le j ib58) =>
+    tmGap fp layout i j (le_trans (add i eight) ib10 j hi lo) small;
+  fun (j : Nat) (write : TmWrite j) => write P (get ib10 decide decide) (get ib18 decide decide)
+    (get ib40 decide decide) (get ib48 decide decide) (get ib58 decide decide)
+
+theorem tmMiddle (fp : Nat) (layout : TmLayout fp) (i : Nat) (lo : Le ib20 i) (hi : Le (add i eight) ib40) :
+    TmField fp (tmSlot fp i) :=
+  let P := fun (j : Nat) => BlApart (tmSlot fp i) (tmSlot fp j);
+  let small := le_trans i ib40 ib58 (le_trans i (add i eight) ib40 (le_add_r i eight) hi) decide;
+  let prev := fun (j : Nat) (low : Le (add j eight) ib20) => tmReverse (tmSlot fp j) (tmSlot fp i)
+    (tmGap fp layout j i (le_trans (add j eight) ib20 i low lo) small);
+  let next := fun (j : Nat) (high : Le ib40 j) (top : Le j ib58) =>
+    tmGap fp layout i j (le_trans (add i eight) ib40 j hi high) top;
+  fun (j : Nat) (write : TmWrite j) => write P (prev ib10 decide) (prev ib18 decide)
+    (next ib40 decide decide) (next ib48 decide decide) (next ib58 decide decide)
+
+theorem tmAbove (fp : Nat) (layout : TmLayout fp) : TmField fp (swAdd fp eight) :=
+  let fit := @and_right (Le ib58 fp) (Lt (add fp eight) swBase) layout;
+  let P := fun (j : Nat) => BlApart (add fp eight) (tmSlot fp j);
+  let get := fun (j : Nat) (small : Le j ib58) => sgAbove fp j (tmBound fp j layout small) fit;
+  symm Nat (swAdd fp eight) (add fp eight) (arWord (add fp eight) fit) (TmField fp)
+    (fun (j : Nat) (write : TmWrite j) => write P (get ib10 decide) (get ib18 decide)
+      (get ib40 decide) (get ib48 decide) (get ib58 decide))
+
+theorem tmLink (fp : Nat) (layout : TmLayout fp) (ip m u : SpMap) (live : TmLive fp m u) :
+    forall (chain : NList), PyLink chain ip fp m -> PyLink chain ip fp u :=
+  let a := swAdd fp eight;
+  let same := tmRead fp m u live a (tmAbove fp layout);
+  let P := fun (l : NList) => PyLink l ip fp m -> PyLink l ip fp u;
+  siListInd P (fun (ok : Truth) => ok) (fun (next : Nat) (tail : NList) (ih : P tail)
+      (ok : Eq Nat (srLoad m a eight) (ip next)) => trans Nat (srLoad u a eight) (srLoad m a eight) (ip next) same ok)

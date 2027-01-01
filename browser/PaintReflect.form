@@ -1,0 +1,74 @@
+import CssTypes
+import RenderModel
+import SurfaceModel
+import PixelMemory
+import PublishSpec
+import PixelRam
+import SystemEncoding
+
+# The empty-list cut, not entry to brPaint. Exactly one load is allowed:
+# Doc_error on the original document. A return consumes this read, and
+# exposes equality of the entire final byte map with the original map.
+def paintError (d : Nat) (m : SpMap) : Nat := srLoad m (swAdd d ib40) eight
+def paintResult (error : Nat) : Nat := pick Nat (isZero error) one zero
+
+def PaintRun : Type1 := Bit -> PxMem -> Prop
+def paintReject : PaintRun := fun (used : Bit) (s : PxMem) => FFalse
+
+def paintRead (d : Nat) (a i : Av) (k : Av -> PaintRun) (used : Bit) (s : PxMem) : Prop :=
+  pick Prop used FFalse (pick Prop (beq (avN i) ib40)
+    (And (Eq Nat (avN a) d) (k (pxSnapshot (s Nat) a i) yes s)) FFalse)
+
+def PaintPost (result : Nat) (m : SpMap) (value : Nat) (out : SpMap) : Prop :=
+  And (Eq Nat value result) (Eq SpMap out m)
+
+# record is the remaining count. Every call (including brPaintRun), both
+# jumps, division, remainder, other reads and all stores are rejected.
+def PaintExec (d first record scroll bottom : Nat) (m : SpMap) (result : Nat) : Prop :=
+  let ret := fun (v : Av) (used : Bit) (s : PxMem) =>
+    pick Prop used (PaintPost result m (avN v) (s Nat)) FFalse;
+  let test := fun (cond : Nat -> Nat -> Prop) (x y : Av) (t f : PaintRun) (used : Bit) (s : PxMem) =>
+    FChoice (cond (avN x) (avN y)) (t used s) (f used s);
+  let reject := fun (a i : Av) (k : Av -> PaintRun) => paintReject;
+  let forbid := fun (a i v : Av) (k : PaintRun) => paintReject;
+  let canvas := fun (a : Av) (k : Av -> PaintRun) => paintReject;
+  let fill := fun (a b c e f g : Av) (k : Av -> PaintRun) => paintReject;
+  let jump := fun (a b c e f : Av) => paintReject;
+  ArchBody_brPaint_loop Av PaintRun avLit ret (test (Eq Nat)) (test Lt)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) reject reject reject reject reject (paintRead d)
+    forbid forbid forbid forbid canvas fill reject jump jump
+    (av d) (av first) (av record) (av scroll) (av bottom) no (pxMem m)
+
+def PaintStatus (error : Nat) (m : SpMap) (result : Nat) : Prop :=
+  FChoice (Eq Nat error zero) (PaintPost result m one m) (PaintPost result m zero m)
+
+# Conversion checks both returns, both tests and the actual load. The
+# nonempty arm attempts Draw_y, which is rejected by the offset guard.
+theorem paintBody (d first scroll bottom : Nat) (m : SpMap) (result : Nat)
+    (run : PaintStatus (paintError d m) m result) : PaintExec d first zero scroll bottom m result :=
+  let status := PaintStatus (paintError d m) m result;
+  fYes (Eq Nat zero zero) (And (Eq Nat d d) status) FFalse (eq_refl zero)
+    (@and_intro (Eq Nat d d) status (eq_refl d) run)
+
+theorem paintClear (d first scroll bottom : Nat) (m : SpMap) (clear : Eq Nat (paintError d m) zero) :
+    PaintExec d first zero scroll bottom m one :=
+  paintBody d first scroll bottom m one
+    (fYes (Eq Nat (paintError d m) zero) (PaintPost one m one m) (PaintPost one m zero m)
+      clear (and_intro (eq_refl one) (eq_refl m)))
+
+theorem paintFail (d first scroll bottom : Nat) (m : SpMap) (failed : Not (Eq Nat (paintError d m) zero)) :
+    PaintExec d first zero scroll bottom m zero :=
+  paintBody d first scroll bottom m zero
+    (fNo (Eq Nat (paintError d m) zero) (PaintPost zero m one m) (PaintPost zero m zero m)
+      failed (and_intro (eq_refl zero) (eq_refl m)))
+
+theorem paintEmpty (d first scroll bottom : Nat) (m : SpMap) :
+    PaintExec d first zero scroll bottom m (paintResult (paintError d m)) :=
+  let err := paintError d m;
+  let run := PaintExec d first zero scroll bottom m;
+  nat_cases err (fun (e : Nat) => Eq Nat err e -> run (paintResult e))
+    (paintClear d first scroll bottom m)
+    (fun (n : Nat) (h : Eq Nat err (succ n)) => paintFail d first scroll bottom m
+      (fun (bad : Eq Nat err zero) (Q : Prop) => succ_ne_zero n Q (h (fun (e : Nat) => Eq Nat e zero) bad)))
+    (eq_refl err)

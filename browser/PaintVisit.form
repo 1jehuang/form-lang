@@ -1,0 +1,126 @@
+import PaintAdvance
+import PaintCull
+
+# The first branch avoids the height read. Only the second alternative
+# below needs separation for the height field of this record.
+def TnClear (fp : Nat) (m : SpMap) (bottom : Nat) : Nat -> Nat -> Prop :=
+  natRec (fun (n : Nat) => Nat -> Prop) (fun (p : Nat) => Truth)
+    (fun (n : Nat) (tail : Nat -> Prop) (p : Nat) => forall (Q : Prop),
+      (TmField fp (swAdd p ib18) -> (Lt (pwY m p) bottom -> TmField fp (swAdd p ib28)) ->
+        tail (pwNext p) -> Q) -> Q)
+
+# Factor the two durations through the same skip loop. Every skip pays
+# 22 instructions. Only a record that reaches the height test pays 11
+# more. The two terminal blocks are not skips.
+def tnCost (done : Nat) (m : SpMap) (bottom : Nat) : Nat -> Nat -> Nat :=
+  natRec (fun (n : Nat) => Nat -> Nat) (fun (p : Nat) => done)
+    (fun (n : Nat) (tail : Nat -> Nat) (p : Nat) =>
+      add (tail (pwNext p)) (pick Nat (leb bottom (pwY m p)) ib16 ib21))
+
+def tnHeights (m : SpMap) (bottom : Nat) : Nat -> Nat -> Nat :=
+  natRec (fun (n : Nat) => Nat -> Nat) (fun (p : Nat) => zero)
+    (fun (n : Nat) (tail : Nat -> Nat) (p : Nat) =>
+      let rest := tail (pwNext p);
+      pick Nat (leb bottom (pwY m p)) rest (succ rest))
+
+theorem tnExtra (a h : Nat) : forall (flag : Bit),
+    Eq Nat (add (add a (mul ib0b h)) (pick Nat flag ib16 ib21))
+      (add (add a ib16) (mul ib0b (pick Nat flag h (succ h)))) :=
+  bitInd (fun (flag : Bit) => Eq Nat (add (add a (mul ib0b h)) (pick Nat flag ib16 ib21))
+    (add (add a ib16) (mul ib0b (pick Nat flag h (succ h)))))
+    (add_swap4 a (mul ib0b h) ib16 zero) (add_swap4 a (mul ib0b h) ib16 ib0b)
+
+theorem tnDuration (done : Nat) (m : SpMap) (bottom : Nat) : forall (n p : Nat),
+    Eq Nat (tnCost done m bottom n p) (add (add done (mul ib16 n)) (mul ib0b (tnHeights m bottom n p))) :=
+  let I := fun (n : Nat) => forall (p : Nat), Eq Nat (tnCost done m bottom n p)
+    (add (add done (mul ib16 n)) (mul ib0b (tnHeights m bottom n p)));
+  natInd I (fun (p : Nat) => eq_refl done)
+    (fun (n : Nat) (ih : I n) (p : Nat) =>
+      let q := pwNext p;
+      let a := add done (mul ib16 n);
+      let h := tnHeights m bottom n q;
+      let flag := leb bottom (pwY m p);
+      let P := fun (v : Nat) => Eq Nat (add v (pick Nat flag ib16 ib21))
+        (add (add a ib16) (mul ib0b (pick Nat flag h (succ h))));
+      symm Nat (tnCost done m bottom n q) (add a (mul ib0b h)) (ih q) P (tnExtra a h flag))
+
+def tnSteps : SpMap -> Nat -> Nat -> Nat -> Nat := tnCost ib0e
+def tlSteps : SpMap -> Nat -> Nat -> Nat -> Nat := tnCost ib18
+
+theorem tnReturnCost (m : SpMap) (bottom n p : Nat) : Eq Nat (tnSteps m bottom n p)
+    (add (add ib0e (mul ib16 n)) (mul ib0b (tnHeights m bottom n p))) := tnDuration ib0e m bottom n p
+
+theorem tlCallCost (m : SpMap) (bottom j p : Nat) : Eq Nat (tlSteps m bottom j p)
+    (add (add ib18 (mul ib16 j)) (mul ib0b (tnHeights m bottom j p))) := tnDuration ib18 m bottom j p
+
+# This branch has just passed the first guard. In particular the y read
+# on the current record must come from its spill, not the previous one.
+theorem tnLater (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru) (ip : SpMap) (raw : SpEval)
+    (env : SpEnv) (chain : NList) (r m u world : SpMap) (layout : TmLayout (r eight)) (bytes : BlBytes m)
+    (live : TmLive (r eight) m u) (p n k y top : Nat) (P : SpConfig -> Prop)
+    (ptr : Eq Nat (tmHome (r eight) u ib10) p) (count : Eq Nat (tmHome (r eight) u ib18) (succ n))
+    (saved : Eq Nat (tmHome (r eight) u ib40) y) (high : Eq Nat (tmHome (r eight) m ib30) top)
+    (clear : TmField (r eight) (swAdd p ib28)) (skip : Le (swAdd (pwH m p) y) top)
+    (tail : TnTail (sxMachine code ip blPermit raw blQuiet env) chain (r eight) (r seven) m world (pwNext p) n k P) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) P (add k ib16) (blAtSite chain ib2c r u world) :=
+  let fp := r eight;
+  let h := pwH m p;
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let read := tmRead fp m u live (swAdd p ib28) clear;
+  let fit := blWords m bytes (swAdd p ib28);
+  let a := tvSecondV r p h y top;
+  let v := tvSecondU r u h y;
+  let hold := tnKept fp layout u h y;
+  let now := tnSecond fp m u live h y;
+  let old := tnHold fp layout u ib40 y ib48 h decide decide saved;
+  let line := trans Nat (tmHome fp v ib30) (tmHome fp m ib30) top
+    (tmRead fp m v now (tmSlot fp ib30) (tmMiddle fp layout ib30 decide decide)) high;
+  let first := tvSecondSkip code ca fi ru sites ip raw env chain r u world p h y top ptr read fit old line skip;
+  tmJoin step ib0b (add k ib0b) (blAtSite chain ib2c r u world) (blAtSite chain ib3a a v world) P first
+    (tnNext code ca fi ru sites ip raw env chain a m v world layout now p n k P
+      (hold ib10 p decide ptr) (hold ib18 (succ n) decide count) tail)
+
+theorem tnVisit (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru) (ip : SpMap) (raw : SpEval)
+    (env : SpEnv) (chain : NList) (r m u world : SpMap) (layout : TmLayout (r eight)) (bytes : BlBytes m)
+    (live : TmLive (r eight) m u) (p n k top bottom : Nat) (P : SpConfig -> Prop)
+    (ptr : Eq Nat (tmHome (r eight) u ib10) p) (count : Eq Nat (tmHome (r eight) u ib18) (succ n))
+    (high : Eq Nat (tmHome (r eight) m ib30) top) (low : Eq Nat (tmHome (r eight) m ib38) bottom)
+    (clear : TmField (r eight) (swAdd p ib18)) (second : Lt (pwY m p) bottom -> TmField (r eight) (swAdd p ib28))
+    (skip : PwHidden (pwY m p) (pwH m p) top bottom)
+    (tail : TnTail (sxMachine code ip blPermit raw blQuiet env) chain (r eight) (r seven) m world (pwNext p) n k P) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) P (add k (pick Nat (leb bottom (pwY m p)) ib16 ib21))
+      (blAtSite chain ib21 r u world) :=
+  let fp := r eight;
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let y := pwY m p;
+  let start := blAtSite chain ib21 r u world;
+  let b := pyCountRegs r (succ n);
+  let mid := blAtSite chain ib25 b u world;
+  let guard := pyCountPos code ca fi ru sites ip raw env chain r u world (succ n) count (le_zero n);
+  let a := tvFirstV b p y bottom;
+  let v := tvFirstU b u y;
+  let read := tmRead fp m u live (swAdd p ib18) clear;
+  let fit := blWords m bytes (swAdd p ib18);
+  let now := tmLive fp m u live ib40 y tnY;
+  let line := trans Nat (tmHome fp v ib38) (tmHome fp m ib38) bottom
+    (tmRead fp m v now (tmSlot fp ib38) (tmMiddle fp layout ib38 decide decide)) low;
+  let cursor := tnHold fp layout u ib10 p ib40 y decide decide ptr;
+  let length := tnHold fp layout u ib18 (succ n) ib40 y decide decide count;
+  let stop := leb bottom y;
+  let Q := fun (flag : Bit) => BlAfter step P (add k (pick Nat flag ib16 ib21)) start;
+  skip (Q stop)
+    (fun (gone : Le bottom y) =>
+      let first := tvFirstSkip code ca fi ru sites ip raw env chain b u world p y bottom ptr read fit line gone;
+      let next := tnNext code ca fi ru sites ip raw env chain a m v world layout now p n k P cursor length tail;
+      symm Bit stop yes gone Q (tmJoin step four (add k ib12) start mid P guard
+        (tmJoin step seven (add k ib0b) mid (blAtSite chain ib3a a v world) P first next)))
+    (fun (both : And (Lt y bottom) (Le (swAdd (pwH m p) y) top)) =>
+      let pass := @and_left (Lt y bottom) (Le (swAdd (pwH m p) y) top) both;
+      let gone := @and_right (Lt y bottom) (Le (swAdd (pwH m p) y) top) both;
+      let test := bit_cases stop (Same stop no) (fun (bad : Le bottom y) => not_lt_le y bottom pass bad (Same stop no))
+        (fun (ok : Same stop no) => ok);
+      let first := tvFirstPass code ca fi ru sites ip raw env chain b u world p y bottom ptr read fit line pass;
+      let next := tnLater code ca fi ru sites ip raw env chain a m v world layout bytes now p n k y top P cursor length
+        (brRead u (tmSlot fp ib40) y fit) high (second pass) gone tail;
+      symm Bit stop no test Q (tmJoin step four (add k ib1d) start mid P guard
+        (tmJoin step seven (add k ib16) mid (blAtSite chain ib2c a v world) P first next)))

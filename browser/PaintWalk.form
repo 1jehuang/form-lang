@@ -1,0 +1,112 @@
+import PaintReflect
+
+# The display cursor and the second test use machine addition. No address
+# bound, disjointness, or nonwrapping premise is needed for a read-only walk.
+def pwY (m : SpMap) (p : Nat) : Nat := srLoad m (swAdd p ib18) eight
+def pwH (m : SpMap) (p : Nat) : Nat := srLoad m (swAdd p ib28) eight
+def pwNext (p : Nat) : Nat := swAdd p ib40
+
+def PwHidden (y h top bottom : Nat) : Prop :=
+  Or (Le bottom y) (And (Lt y bottom) (Le (swAdd h y) top))
+
+def PwCulled (m : SpMap) (top bottom : Nat) : Nat -> Nat -> Prop :=
+  natRec (fun (n : Nat) => Nat -> Prop) (fun (p : Nat) => Truth)
+    (fun (n : Nat) (rest : Nat -> Prop) (p : Nat) =>
+      And (PwHidden (pwY m p) (pwH m p) top bottom) (rest (pwNext p)))
+
+# Interpret the positive-count loop and skip cuts with no returns, calls,
+# stores or other effects. Only the loop may read Draw_y and Draw_h. It
+# must transfer to skip, which in turn can only transfer back to loop.
+def PwCut : Type1 := Av -> Av -> Av -> Av -> Av -> PxMem -> Prop
+def PwLinks : Type1 :=
+  let R := PxMem -> Prop;
+  (Av -> (Av -> R) -> R) -> (Av -> Av -> Av -> Av -> Av -> Av -> (Av -> R) -> R) ->
+    Read Av R -> PwCut -> PwCut -> PwCut
+
+def pwBlock (d p n top bottom : Av) (s : PxMem) : Prop := FFalse
+def pwDeny (a i : Av) (k : Av -> PxMem -> Prop) (s : PxMem) : Prop := FFalse
+def pwRead (a i : Av) (k : Av -> PxMem -> Prop) (s : PxMem) : Prop :=
+  pick Prop (orB (beq (avN i) ib18) (beq (avN i) ib28))
+    (k (pxSnapshot (s Nat) a i) s) FFalse
+
+def pwPart (load : Read Av (PxMem -> Prop)) (loop skip : PwCut) (body : FHooks Av PxMem PwLinks) : PwCut :=
+  let reject := fun (s : PxMem) => FFalse;
+  let ret := fun (v : Av) => reject;
+  let test := fun (cond : Nat -> Nat -> Prop) (x y : Av) (t f : PxMem -> Prop) (s : PxMem) =>
+    FChoice (cond (avN x) (avN y)) (t s) (f s);
+  let forbid := fun (a i v : Av) (k : PxMem -> Prop) => reject;
+  let canvas := fun (a : Av) (k : Av -> PxMem -> Prop) => reject;
+  let fill := fun (a b c d e f : Av) (k : Av -> PxMem -> Prop) => reject;
+  body avLit ret (test (Eq Nat)) (test Lt)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) pwDeny pwDeny pwDeny pwDeny pwDeny load
+    forbid forbid forbid forbid canvas fill pwDeny loop skip
+
+def pwAt (cut : PwCut) (d p n top bottom : Nat) (m : SpMap) : Prop :=
+  cut (av d) (av p) (av n) (av top) (av bottom) (pxMem m)
+
+# The sole terminal rule requires PaintReflect's actual zero-count body,
+# including its one Doc_error load and PaintPost on the original byte map.
+def PwExit (loop : PwCut) (m : SpMap) (result : Nat) : Prop :=
+  forall (d p t b : Nat), PaintExec d p zero t b m result -> pwAt loop d p zero t b m
+
+def PwVisit (loop skip : PwCut) : Prop :=
+  let step := pwPart pwRead pwBlock skip (ArchBody_brPaint_loop Av (PxMem -> Prop));
+  forall (d p n t b : Nat) (s : SpMap), pwAt step d p (succ n) t b s -> pwAt loop d p (succ n) t b s
+
+def PwAdvance (loop skip : PwCut) : Prop :=
+  let step := pwPart pwDeny loop pwBlock (ArchBody_brPaint_skip Av (PxMem -> Prop));
+  forall (d p n t b : Nat) (s : SpMap), pwAt step d p (succ n) t b s -> pwAt skip d p (succ n) t b s
+
+# Least simultaneous closure. Neither cut is assumed successful, and each
+# backedge must supply the actual continuation, with its current RAM.
+def PwWalk (d p n top bottom : Nat) (m : SpMap) (result : Nat) : Prop :=
+  forall (loop skip : PwCut), PwExit loop m result -> PwVisit loop skip -> PwAdvance loop skip ->
+    pwAt loop d p n top bottom m
+
+# The visible arm would invoke brPaintRun, so it has no execution here.
+# Equality at either viewport edge takes the corresponding skip arm.
+def PwTests (y h top bottom : Nat) (next : Prop) : Prop :=
+  FChoice (Lt y bottom) (FChoice (Lt top (swAdd h y)) FFalse next) next
+
+theorem pwTests (y h top bottom : Nat) (next : Prop) (hidden : PwHidden y h top bottom)
+    (resume : next) : PwTests y h top bottom next :=
+  let endY := swAdd h y;
+  let second := FChoice (Lt top endY) FFalse next;
+  hidden (PwTests y h top bottom next)
+    (fun (past : Le bottom y) => fNo (Lt y bottom) second next
+      (fun (lt : Lt y bottom) => not_lt_le y bottom lt past) resume)
+    (fun (above : And (Lt y bottom) (Le endY top)) => fYes (Lt y bottom) second next
+      (and_left above) (fNo (Lt top endY) FFalse next
+        (fun (lt : Lt top endY) => not_lt_le top endY lt (and_right above)) resume))
+
+# The reflected skip body, not an assumed cursor law, checks the backedge
+# to the tail at p + Draw_size and (succ n) - 1 with unchanged bounds.
+theorem pwStep (d p n top bottom : Nat) (m : SpMap) (result : Nat)
+    (hidden : PwHidden (pwY m p) (pwH m p) top bottom)
+    (tail : PwWalk d (pwNext p) n top bottom m result) : PwWalk d p (succ n) top bottom m result :=
+  fun (loop skip : PwCut) (exit : PwExit loop m result) (visit : PwVisit loop skip)
+      (advance : PwAdvance loop skip) =>
+    let next := pwAt skip d p (succ n) top bottom m;
+    let go := advance d p n top bottom m (tail loop skip exit visit advance);
+    let y := pwY m p;
+    let h := pwH m p;
+    visit d p n top bottom m
+      (fNo (Eq Nat (succ n) zero) FFalse (PwTests y h top bottom next)
+        (fun (bad : Eq Nat (succ n) zero) (X : Prop) => succ_ne_zero n X bad)
+        (pwTests y h top bottom next hidden go))
+
+theorem pwWalk (d p n top bottom : Nat) (m : SpMap) (hidden : PwCulled m top bottom n p) :
+    PwWalk d p n top bottom m (paintResult (paintError d m)) :=
+  let result := paintResult (paintError d m);
+  let P := fun (k : Nat) => forall (q : Nat), PwCulled m top bottom k q -> PwWalk d q k top bottom m result;
+  natInd P
+    (fun (q : Nat) (empty : Truth) (loop skip : PwCut) (exit : PwExit loop m result)
+        (visit : PwVisit loop skip) (advance : PwAdvance loop skip) =>
+      exit d q top bottom (paintEmpty d q top bottom m))
+    (fun (k : Nat) (ih : P k) (q : Nat) (all : PwCulled m top bottom (succ k) q) =>
+      all (PwWalk d q (succ k) top bottom m result)
+        (fun (head : PwHidden (pwY m q) (pwH m q) top bottom)
+            (rest : PwCulled m top bottom k (pwNext q)) =>
+          pwStep d q k top bottom m result head (ih (pwNext q) rest)))
+    n p hidden

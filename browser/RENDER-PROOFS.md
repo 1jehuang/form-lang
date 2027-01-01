@@ -590,6 +590,55 @@ projection terms without dropping premises. Tests reapprove a bypass of
 `done`, alter matching instruction operands and RX bytes, and challenge
 saturation, equality, restored RBP and final pixel observations.
 
+### Loaded brPaint: arguments and display-list dispatch
+
+Two more mandatory jobs use the same 82 instructions (319 bytes) and
+verbatim source slice. This includes 31 procedures, 46 cuts, both canvas
+strings in their original declaration order, the actual address operands
+in **use** order and the `CssTypes` layout used by `brWatching`. Both jobs
+check all 154 body and flow receipts. The full machine batches, earlier
+semantic jobs and independent source contracts are still required.
+
+* [paintLoadedArguments](PaintAgreement.form) interprets the actual
+  entry with resumable calls. Starting with the entry RAM and registers,
+  24 instructions save the caller, read five document fields, compute
+  the wrapping viewport bottom and reach the `brCanvas` CALL. The argument
+  in RDI is the original document. At site 25, **given** a live return
+  with the prescribed RBP, RSP, byte RAM, word-sized RAX and eight
+  retained stack words, seven instructions spill the color and reach
+  the `brFill` CALL with (document, 0, scroll, width, height, color).
+  The five inputs to the loop come from the preloaded snapshot, not
+  fresh document reads on a post-call map. Neither CALL runs in this job.
+* [paintLoadedDispatch](PaintDispatch.form) starts at site 33 with the
+  actual homes after the fill call. It reads the text and the source
+  inputs from the same RAM. It proves an exhaustive alternative without
+  assuming a branch outcome, a first-hit witness or intermediate states.
+  The signed backedge of -141 bytes leads to site 33. The height test
+  uses a wrapping sum, both equality edges skip, and each skip advances
+  the cursor by 64 in word arithmetic and decrements the count.
+
+Let **j** be the number of skipped records and **h** the number among
+those that reach the height test. [tnDuration](PaintVisit.form) proves
+these counts of machine instructions, not hardware cycles:
+
+| Outcome | Exact steps from site 33 | Observation |
+| --- | ---: | --- |
+| All skipped, including zero records | `14 + 22j + 11h` | [paintLoadedCulled](PaintLoop.form) reads, spills and reloads `Doc_error` and executes the selected LEAVE and RET. RAX is 1 exactly for zero error. |
+| First visible record | `24 + 22j + 11h` | [paintLoadedVisible](PaintFirst.form) reaches site 57 **before** the `brPaintRun` CALL. RDI and RSI match the reflected document and cursor. RBP, RSP and the remaining count are live. |
+
+The suffix needs resident bounded text, byte RAM, frame geometry and
+separation of the actual reads from five writable homes (cursor, count,
+y, extent and error). It needs no height separation on a first-test skip
+or record separation past the first hit. Only the return path needs the
+error-field separation and matching physical link for a nonempty caller
+stack. It restores the saved RBP and caller RSP. Both outcomes preserve
+the world and every byte outside the five homes. Fetch is immutable,
+accesses permitted and interrupts disabled. The isolation of this text
+does not prove execution of an external callee or a continuous path from
+the raster caller. Tests change assembly and RX together, reapprove wrong
+source and flow pairs, and challenge both durations, the visible cursor
+and the observation of RAM after RET.
+
 ## Concrete documents, every pixel
 
 Before publication [document_proof.py](document_proof.py) starts the same

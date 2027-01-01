@@ -1,0 +1,168 @@
+import PaintSites
+import LoadedSteps
+
+# Sites 69..75 read the descriptor's error word, spill it to RBP-88,
+# reload it and branch on CMP. No incoming flag or register is trusted.
+def pyMem (r m : SpMap) (err : Nat) : SpMap := srStore m (swSub (r eight) ib58) eight err
+
+def pyErrorRegs (r : SpMap) (d err : Nat) : SpMap :=
+  let loaded := upd (upd r zero d) zero err;
+  sxFlags (upd (upd loaded zero err) one zero)
+
+theorem pyOutside (r m : SpMap) (err q : Nat) (clear : SrOutside q (swSub (r eight) ib58) eight) :
+    Eq Nat (pyMem r m err q) (m q) := srStore_outside m q eight (swSub (r eight) ib58) err clear
+
+theorem pyError (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (d err : Nat)
+    (dHome : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (errRead : Eq Nat (srLoad m (swAdd d ib40) eight) err)
+    (reload : Eq Nat (srLoad (pyMem r m err) (swSub (r eight) ib58) eight) err) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain (pick Nat (beq err zero) ib4c ib4f)
+        (pyErrorRegs r d err) (pyMem r m err) world)) seven (blAtSite chain ib45 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let load := fun (pc : Nat) (a u : SpMap) (addr v : Nat) =>
+    congr Nat SpConfig (fun (n : Nat) => at pc (upd a zero n) u) (srLoad u addr eight) v;
+  let u := pyMem r m err;
+  let r70 := upd r zero d;
+  let r71 := upd r70 zero err;
+  let r73 := upd r71 zero err;
+  let r74 := upd r73 one zero;
+  let r75 := pyErrorRegs r d err;
+  let c69 := at ib45 r m;
+  let c70 := at ib46 r70 m;
+  let c71 := at ib47 r71 m;
+  let c72 := at ib48 r71 u;
+  let c73 := at ib49 r73 u;
+  let c74 := at ib4a r74 u;
+  let c75 := at ib4b r75 u;
+  let end := at (pick Nat (beq err zero) ib4c ib4f) r75 u;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e69 := edge ib45 r m ptT69 c70 (sites ib45) (load ib46 r m (swSub (r eight) ib08) d dHome);
+  let e70 := edge ib46 r70 m ptT70 c71 (sites ib46) (load ib47 r70 m (swAdd d ib40) err errRead);
+  let e71 := edge ib47 r71 m ptT71 c72 (sites ib47) (refl SpConfig c72);
+  let e72 := edge ib48 r71 u ptT72 c73 (sites ib48) (load ib49 r71 u (swSub (r eight) ib58) err reload);
+  let e73 := edge ib49 r73 u ptT73 c74 (sites ib49) (refl SpConfig c74);
+  let e74 := edge ib4a r74 u ptT74 c75 (sites ib4a) (refl SpConfig c75);
+  let jne := fun (b : Bit) => pick Nat (notB (beq (pick Nat b one zero) one)) ib4f ib4c;
+  let e75 := edge ib4b r75 u (ptT75 ib4f) end (sites ib4b)
+    (congr Nat SpConfig (fun (pc : Nat) => at pc r75 u) (jne (beq err zero)) (pick Nat (beq err zero) ib4c ib4f)
+      (bitInd (fun (b : Bit) => Eq Nat (jne b) (pick Nat b ib4c ib4f)) (refl Nat ib4c) (refl Nat ib4f) (beq err zero)));
+  blStep step post six c69 c70 e69
+    (blStep step post five c70 c71 e70
+    (blStep step post four c71 c72 e71
+    (blStep step post three c72 c73 e72
+    (blStep step post two c73 c74 e73
+    (blStep step post one c74 c75 e74 e75)))))
+
+# LEAVE takes the saved frame pointer from the post-spill memory.
+# Only a nonempty logical chain requires a matching physical link.
+def pyLeave (r u : SpMap) : SpMap :=
+  upd (upd r seven (swAdd (r eight) eight)) eight (srLoad u (r eight) eight)
+def pyPop (r u : SpMap) : SpMap := upd (pyLeave r u) seven (swAdd (swAdd (r eight) eight) eight)
+
+def PyLink (chain : NList) (ip : SpMap) (base : Nat) (u : SpMap) : Prop :=
+  listRec (fun (l : NList) => Prop) Truth
+    (fun (next : Nat) (tail : NList) (unused : Prop) => Eq Nat (srLoad u (swAdd base eight) eight) (ip next)) chain
+
+def pyEnd (pc : Nat) (chain : NList) (v u world : SpMap) : SpConfig :=
+  listRec (fun (l : NList) => SpConfig) (spconfig pc nil (spstate v u world) yes no)
+    (fun (next : Nat) (tail : NList) (unused : SpConfig) => blAtSite tail next v u world) chain
+
+# A failed IP comparison stops at the RET, without popping either stack.
+theorem pyCheck (pc next : Nat) (tail : NList) (r u world ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (ok : Bit) (test : Eq Bit (beq (ip next) (srLoad u (swAdd (r eight) eight) eight)) ok) :
+    Eq SpConfig (blHead (cons next tail) pc (pyLeave r u) u world ip raw env ptT78)
+      (pick SpConfig ok (blAtSite tail next (pyPop r u) u world)
+        (spconfig pc (cons next tail) (spstate (pyLeave r u) u world) yes yes)) :=
+  let saved := srLoad u (swAdd (r eight) eight) eight;
+  let good := spresult (spstate (pyPop r u) u world) ib60 saved no no no;
+  let bad := spresult (spstate (pyLeave r u) u world) ib60 zero no yes no;
+  let start := blAtSite (cons next tail) pc (pyLeave r u) u world;
+  let fetch := sxFetch (fun (i : Nat) => ptT78);
+  let run := fun (b : Bit) =>
+    let eval := fun (c : SpConfig) (tag : MeTag) (bytes : NList) => pick SpResult b good bad;
+    shFinal (spRun (spMachine fetch eval blQuiet env) one start);
+  let end := fun (b : Bit) => pick SpConfig b (blAtSite tail next (pyPop r u) u world)
+    (spconfig pc (cons next tail) (spstate (pyLeave r u) u world) yes yes);
+  trans SpConfig (run (beq (ip next) saved)) (run ok) (end ok)
+    (congr Bit SpConfig run (beq (ip next) saved) ok test)
+    (bitInd (fun (b : Bit) => Eq SpConfig (run b) (end b)) (refl SpConfig (end yes)) (refl SpConfig (end no)) ok)
+
+# Both copies of LEAVE, RET are identical, but are fetched at their own
+# ordinals. On the empty chain the machine halts at that specific RET.
+theorem pyPair (code : SxCode) (pc : Nat) (leave : Eq SxSite (code pc) ptT77)
+    (ret : Eq SxSite (code (succ pc)) ptT78) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r u world : SpMap) (link : PyLink chain ip (r eight) u) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (pyEnd (succ pc) chain (pyPop r u) u world))
+      two (blAtSite chain pc r u world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let end := fun (l : NList) => pyEnd (succ pc) l (pyPop r u) u world;
+  let P := fun (l : NList) => PyLink l ip (r eight) u ->
+    Eq SpConfig (blHead l (succ pc) (pyLeave r u) u world ip raw env ptT78) (end l);
+  let saved := srLoad u (swAdd (r eight) eight) eight;
+  let check := siListInd P (fun (h : Truth) => refl SpConfig (end nil))
+    (fun (next : Nat) (tail : NList) (ih : P tail) (h : Eq Nat saved (ip next)) =>
+      pyCheck (succ pc) next tail r u world ip raw env yes
+        (beq_complete (ip next) saved (symm Nat saved (ip next) h))) chain link;
+  let mid := blAtSite chain (succ pc) (pyLeave r u) u world;
+  blStep step (fun (c : SpConfig) => Eq SpConfig c (end chain)) one (blAtSite chain pc r u world) mid
+    (blPeek chain code pc r u world ip raw env ptT77 mid leave (refl SpConfig mid))
+    (blPeek chain code (succ pc) (pyLeave r u) u world ip raw env ptT78 (end chain) ret check)
+
+# A clear error returns one from 76..78. A set error returns zero from
+# 79..81. Each arm includes its own MOV, LEAVE and RET site proofs.
+theorem pyArms (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r u world : SpMap) (link : PyLink chain ip (r eight) u) (clear : Bit) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (pyEnd (pick Nat clear ib4e ib51) chain
+        (pyPop (upd r zero (pick Nat clear one zero)) u) u world))
+      three (blAtSite chain (pick Nat clear ib4c ib4f) r u world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a : SpMap) => blAtSite chain pc a u world;
+  let post := fun (b : Bit) (c : SpConfig) => Eq SpConfig c
+    (pyEnd (pick Nat b ib4e ib51) chain (pyPop (upd r zero (pick Nat b one zero)) u) u world);
+  let a := upd r zero one;
+  let z := upd r zero zero;
+  let c77 := at ib4d a;
+  let c80 := at ib50 z;
+  bitInd (fun (b : Bit) => BlAfter step (post b) three (at (pick Nat b ib4c ib4f) r))
+    (blStep step (post yes) two (at ib4c r) c77
+      (blPeek chain code ib4c r u world ip raw env ptT76 c77 (sites ib4c) (refl SpConfig c77))
+      (pyPair code ib4d (sites ib4d) (sites ib4e) ip raw env chain a u world link))
+    (blStep step (post no) two (at ib4f r) c80
+      (blPeek chain code ib4f r u world ip raw env ptT79 c80 (sites ib4f) (refl SpConfig c80))
+      (pyPair code ib50 (sites ib50) (sites ib51) ip raw env chain z u world link)) clear
+
+def pyValue (err : Nat) : Nat := pick Nat (beq err zero) one zero
+def pyPC (err : Nat) : Nat := pick Nat (beq err zero) ib4e ib51
+def pyRegs (r u : SpMap) (d err : Nat) : SpMap := pyPop (upd (pyErrorRegs r d err) zero (pyValue err)) u
+
+theorem pyRax (r u : SpMap) (d err : Nat) : Eq Nat (pyRegs r u d err zero) (pyValue err) := refl Nat (pyValue err)
+theorem pyRbp (r u : SpMap) (d err : Nat) : Eq Nat (pyRegs r u d err eight) (srLoad u (r eight) eight) :=
+  refl Nat (srLoad u (r eight) eight)
+theorem pyRsp (r u : SpMap) (d err : Nat) : Eq Nat (pyRegs r u d err seven) (swAdd (swAdd (r eight) eight) eight) :=
+  refl Nat (swAdd (swAdd (r eight) eight) eight)
+
+theorem pyExit (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (d err : Nat)
+    (dHome : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (errRead : Eq Nat (srLoad m (swAdd d ib40) eight) err)
+    (reload : Eq Nat (srLoad (pyMem r m err) (swSub (r eight) ib58) eight) err)
+    (link : PyLink chain ip (r eight) (pyMem r m err)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (pyEnd (pyPC err) chain (pyRegs r (pyMem r m err) d err) (pyMem r m err) world))
+      ib0a (blAtSite chain ib45 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let u := pyMem r m err;
+  let a := pyErrorRegs r d err;
+  let clear := beq err zero;
+  let mid := blAtSite chain (pick Nat clear ib4c ib4f) a u world;
+  let post := fun (c : SpConfig) => Eq SpConfig c (pyEnd (pyPC err) chain (pyRegs r u d err) u world);
+  let first := pyError code ca fi ru sites ip raw env chain r m world d err dHome errRead reload;
+  let last := pyArms code ca fi ru sites ip raw env chain a u world link clear;
+  rtJoin step seven three (blAtSite chain ib45 r m world) (fun (c : SpConfig) => Eq SpConfig c mid) post first
+    (fun (c : SpConfig) (eq : Eq SpConfig c mid) => symm SpConfig c mid eq (BlAfter step post three) last)

@@ -1,0 +1,108 @@
+import PaintSites
+import LoadedSteps
+
+# brPaint 0..3. Save RBP, establish the frame, allocate 96 bytes and
+# spill the incoming document. The stores need no disjointness facts.
+def tzBase (r : SpMap) : Nat := swSub (r seven) eight
+def tzPushed (r m : SpMap) : SpMap := srStore m (tzBase r) eight (r eight)
+def tzEntryMem (r m : SpMap) : SpMap := srStore (tzPushed r m) (swSub (tzBase r) ib08) eight (r four)
+def tzEntryRegs (r : SpMap) : SpMap :=
+  let fp := tzBase r;
+  upd (upd (upd r seven fp) eight fp) seven (swSub fp ib60)
+
+theorem tzEntry (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib04 (tzEntryRegs r) (tzEntryMem r m) world))
+      four (blAtSite chain ib00 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let push := upd r seven (tzBase r);
+  let base := upd push eight (tzBase r);
+  let stack := tzEntryRegs r;
+  let u := tzPushed r m;
+  let c0 := at ib00 r m;
+  let c1 := at ib01 push u;
+  let c2 := at ib02 base u;
+  let c3 := at ib03 stack u;
+  let c4 := at ib04 stack (tzEntryMem r m);
+  let post := fun (c : SpConfig) => Eq SpConfig c c4;
+  let e0 := edge ib00 r m ptT0 c1 (sites ib00) (refl SpConfig c1);
+  let e1 := edge ib01 push u ptT1 c2 (sites ib01) (refl SpConfig c2);
+  let e2 := edge ib02 base u ptT2 c3 (sites ib02) (refl SpConfig c3);
+  let e3 := edge ib03 stack u ptT3 c4 (sites ib03) (refl SpConfig c4);
+  blStep step post three c0 c1 e0
+    (blStep step post two c1 c2 e1
+    (blStep step post one c2 c3 e2 e3))
+
+# Each of the five triples first reloads d from its home, then reads
+# d+offset in the same RAM, then writes the value to the new home.
+def tzFieldRegs (r : SpMap) (d v : Nat) : SpMap := upd (upd r zero d) zero v
+def tzFieldMem (r m : SpMap) (slot v : Nat) : SpMap := srStore m (swSub (r eight) slot) eight v
+
+def TzField (code : SxCode) (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList)
+    (r m world : SpMap) (pc next offset slot : Nat) : Prop :=
+  forall (d v : Nat), Eq Nat (srLoad m (swSub (r eight) ib08) eight) d ->
+    Eq Nat (srLoad m (swAdd d offset) eight) v ->
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain next (tzFieldRegs r d v) (tzFieldMem r m slot v) world))
+      three (blAtSite chain pc r m world)
+
+theorem tzField (code : SxCode) (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList)
+    (r m world : SpMap) (pc offset slot : Nat) (load spill : NList)
+    (getD : Eq SxSite (code pc) ptT4)
+    (getField : Eq SxSite (code (succ pc)) (sxOrd so_q offset ib60 load))
+    (put : Eq SxSite (code (succ (succ pc))) (sxOrd so_m slot ib60 spill)) :
+    TzField code ip raw env chain r m world pc (succ (succ (succ pc))) offset slot :=
+  fun (d v : Nat) (readD : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+      (readField : Eq Nat (srLoad m (swAdd d offset) eight) v) =>
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let edge := fun (i : Nat) (a : SpMap) => blPeek chain code i a m world ip raw env;
+  let p1 := succ pc;
+  let p2 := succ p1;
+  let r1 := upd r zero d;
+  let r2 := tzFieldRegs r d v;
+  let c0 := blAtSite chain pc r m world;
+  let c1 := blAtSite chain p1 r1 m world;
+  let c2 := blAtSite chain p2 r2 m world;
+  let c3 := blAtSite chain (succ p2) r2 (tzFieldMem r m slot v) world;
+  let post := fun (c : SpConfig) => Eq SpConfig c c3;
+  let e0 := edge pc r ptT4 c1 getD
+    (congr Nat SpConfig (fun (n : Nat) => blAtSite chain p1 (upd r zero n) m world)
+      (srLoad m (swSub (r eight) ib08) eight) d readD);
+  let e1 := edge p1 r1 (sxOrd so_q offset ib60 load) c2 getField
+    (congr Nat SpConfig (fun (n : Nat) => blAtSite chain p2 (upd r1 zero n) m world)
+      (srLoad m (swAdd d offset) eight) v readField);
+  let e2 := edge p2 r2 (sxOrd so_m slot ib60 spill) c3 put (refl SpConfig c3);
+  blStep step post two c0 c1 e0 (blStep step post one c1 c2 e1 e2)
+
+theorem tzDraw (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) :
+    TzField code ip raw env chain r m world ib04 ib07 ib58 ib10 :=
+  tzField code ip raw env chain r m world ib04 ib58 ib10 (siBytes ptT5) (siBytes ptT6)
+    (sites ib04) (sites ib05) (sites ib06)
+
+theorem tzCount (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) :
+    TzField code ip raw env chain r m world ib07 ib0a ib68 ib18 :=
+  tzField code ip raw env chain r m world ib07 ib68 ib18 (siBytes ptT8) (siBytes ptT9)
+    (sites ib07) (sites ib08) (sites ib09)
+
+theorem tzWidth (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) :
+    TzField code ip raw env chain r m world ib0a ib0d ib48 ib20 :=
+  tzField code ip raw env chain r m world ib0a ib48 ib20 (siBytes ptT11) (siBytes ptT12)
+    (sites ib0a) (sites ib0b) (sites ib0c)
+
+theorem tzHeight (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) :
+    TzField code ip raw env chain r m world ib0d ib10 ib50 ib28 :=
+  tzField code ip raw env chain r m world ib0d ib50 ib28 (siBytes ptT14) (siBytes ptT15)
+    (sites ib0d) (sites ib0e) (sites ib0f)
+
+theorem tzScroll (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) :
+    TzField code ip raw env chain r m world ib10 ib13 ib78 ib30 :=
+  tzField code ip raw env chain r m world ib10 ib78 ib30 (siBytes ptT17) (siBytes ptT18)
+    (sites ib10) (sites ib11) (sites ib12)

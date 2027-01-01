@@ -1,4 +1,4 @@
-"""Replay loaded rfRaster paths, idle overlay, publication, brPixel and brFill.
+"""Replay loaded rfRaster paths, idle overlay, publication, pixel, fill and paint.
 
 Whole-component architecture and machine checks remain required. Each
 semantic job reflects verbatim procedures with their approved flows. The
@@ -6,6 +6,8 @@ source slice, ELF placement and quotation are trusted adapters. Runs use
 immutable instruction fetch, permitted accesses and no interrupts. They
 are not loader or CPU theorems. The full fill job starts at the prologue,
 executes both clipping axes as needed and reaches the actual outer RET.
+Paint stops at external CALLs. Its post-fill dispatch either reaches the
+first visible draw or returns after skipping the whole remaining list.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -34,6 +36,10 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'ClipGuard', 'ClipSource', 'ClipRange', 'ClipReflect', 'ClipMemory', 'ClipArgs', 'ClipSpills',
           'ClipAmounts', 'ClipView', 'ClipRun', 'ClipWidth', 'ClipHeight', 'ClipFinish', 'ClipStack',
           'ClipDone', 'ClipBridge', 'ClipOutput', 'ClipUse', 'ClipRoute', 'ClipPositive', 'ClipFull',
+          'PaintSites', 'PaintPlacement', 'PaintSetup', 'PaintArgs', 'PaintHomes', 'PaintStart', 'PaintReady',
+          'PaintReflect', 'PaintInvoke', 'PaintAgreement', 'PaintWalk', 'PaintSeek', 'PaintCount', 'PaintExit',
+          'PaintCull', 'PaintNext', 'PaintFrame', 'PaintStop', 'PaintAdvance', 'PaintVisit', 'PaintLoop',
+          'PaintVisible', 'PaintFirst', 'PaintDispatch',
           'OverlayImage', 'OverlayCall', 'OverlaySites', 'OverlayPlacement', 'OverlayEntry', 'OverlayFind',
           'OverlayFrame', 'StackWords', 'OverlayRun', 'OverlaySource', 'OverlayResult',
           'OverlayTailSites', 'OverlayTail', 'OverlayMemory', 'OverlayContinue', 'OverlayPublish',
@@ -42,7 +48,7 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'PointerState', 'PointerFrame', 'PointerKeep', 'PointerResume', 'PointerProduct', 'PointerVertical',
           'PointerGuards', 'PointerChoice', 'PointerLoaded', 'PointerResult',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = 'dc30be7bccd26959244cc046f17c0df7f993f64b2c5f56ae947eac3ed2034894'
+PIN = '1832a3325be044e024a00fe63d3d046bb402be617fdc84ace64b7bf4e800700e'
 
 
 # This is the transitive rfOverlay inventory in approved declaration order.
@@ -60,6 +66,26 @@ OVERLAY = {
                   ('brHighlight', ()), ('brMatch', ())],
     'Overflow': [('ovCrop', ())],
     'Display': [('rfOverlay', ('find',))],
+}
+
+# In approved profile order, including the inactive, transitively called cuts.
+PAINT = {
+    'Core': [('brFold', ()), ('brCompare', ('next', 'same', 'no')), ('brEq', ()),
+             ('brUtf', ('more', 'read', 'bad'))],
+    'Raster': [('brGlyph', ('next',)), ('brPixel', ()),
+               ('brFill', ('clipY', 'paint', 'line', 'fill', 'done')), ('brBlend', ()),
+               ('brGlyphRow', ('loop', 'visible', 'skip')), ('brBlit', ('row',)),
+               ('brCellStep', ()), ('brAdjusted', ()), ('brText', ('loop',)), ('brMeasure', ()),
+               ('brImageRow', ('loop',)), ('brImage', ('loop', 'done'))],
+    'Paint': [('brCanvas', ('loop', 'test')), ('brInset', ('next',)), ('bpEdge', ()),
+              ('brBand', ('middle',)),
+              ('brBox', ('rounded', 'bound', 'horizontal', 'vertical', 'clip', 'loop', 'done')),
+              ('brDecorate', ('strike',)), ('brRing', ()),
+              ('bpChoice', ('tick', 'dot', 'inset', 'small', 'done')),
+              ('brPaintRun', ('text', 'outline', 'control', 'active', 'done')),
+              ('brPaint', ('loop', 'skip'))],
+    'Actions': [('brWatching', ()), ('brLink', ())],
+    'Overflow': [('ovWidth', ()), ('ovCrop', ()), ('ovText', ('scan', 'paint'))],
 }
 
 
@@ -124,11 +150,13 @@ def _stage(work, source, pin):
     """Bind all jobs to one approved source tree and one proof library."""
     profile = (source / 'Profile.form').read_bytes()
     fields = pin.split()
+    sources = dict.fromkeys((*OVERLAY, *PAINT))
     require(fields and fields[0].startswith('2:' + sha256(profile).hexdigest() + ':') and
-            OVERLAY.keys() <= set(fields[1:]), 'unapproved lowering profile')
+            sources.keys() <= set(fields[1:]), 'unapproved lowering profile')
     common = ('Types', 'RenderModel')
-    models = {'Display': SHARED + RAM, 'Raster': (*common, 'SurfaceModel', 'PixelMemory', 'FillModel')}
-    for module in OVERLAY:
+    models = {'Display': SHARED + RAM, 'Raster': (*common, 'SurfaceModel', 'PixelMemory', 'FillModel'),
+              'Paint': (*common, 'CanvasModel', 'PaintModel'), 'Actions': (*common, 'CssTypes')}
+    for module in sources:
         needed = models.get(module, common)
         seals = re.findall(rb'(?m)^module ' + module.encode() + rb' ([0-9a-f]{64})$', profile)
         require(seals == [proof_sources.closure(source, module, needed)],
@@ -140,7 +168,7 @@ def _stage(work, source, pin):
         digest.update(path.name.encode('ascii') + b'\0' + data + b'\0')
         (work / path.name).write_bytes(data)
     require(digest.hexdigest() == PIN, 'lowering proof closure differs from review')
-    for name in SHARED:
+    for name in (*SHARED, 'CssTypes'):
         (work / f'{name}.form').write_bytes((source / f'{name}.form').read_bytes())
     return profile
 
@@ -153,7 +181,9 @@ def _slice(source, profile, module, procedures):
         token = name.encode('ascii')
         body = re.findall(rb'(?ms)^proc ' + token + rb' [^\n]+\n.*?^end\n', system)
         rows = re.findall(rb'(?m)^(?:proc|flow|cut) ' + token + rb' [^\n]+\n', profile)
-        expected = [b'proc ' + token + b' ', b'flow ' + token + b' : ']
+        # The two address operands occur in use order, not string declaration order.
+        operands = b' bpHtml bpBody' if name == 'brCanvas' else b''
+        expected = [b'proc ' + token + b' ', b'flow ' + token + operands + b' : ']
         expected.extend(b'cut ' + token + b' ' + cut.encode('ascii') + b' ' for cut in cuts)
         require(len(body) == 1 and len(rows) == len(expected) and
                 all(row.startswith(prefix) for row, prefix in zip(rows, expected)),
@@ -300,6 +330,56 @@ def _entry_fill(work, source, profile):
         _replay(target, 'EntryFill', 'ClipFull', _raster_rows(source, profile), claims)
 
 
+def _paint_rows(source, profile):
+    """Use the original strings and the entire approved brPaint call graph."""
+    paint = (source / 'Paint.form').read_bytes()
+    strings = re.findall(rb'(?m)^string (?:bpBody|bpHtml) [^\n]+\n', paint)
+    require(strings == [b'string bpBody "body"\n', b'string bpHtml "html"\n'], 'changed canvas strings')
+    parts = [_slice(source, profile, module, procedures) for module, procedures in PAINT.items()]
+    return (b''.join(strings) + b''.join(body for body, _, _ in parts), b''.join(flow for _, flow, _ in parts),
+            [claim for _, _, claims in parts for claim in claims])
+
+
+def _paint_image(work, procs):
+    candidates = [p for p in procs if p.name == 'brPaint']
+    require(len(candidates) == 1, 'missing or repeated brPaint')
+    proc, = candidates
+    require((len(proc.code), len(proc.data)) == (82, 319), 'changed brPaint placement')
+    calls = [(j, s.target) for j, s in enumerate(proc.code) if s.op == 'C']
+    require(calls == [(24, 'fk_1_brCanvas'), (32, 'fk_6_brFill'), (57, 'fk_2_brPaintRun')],
+            'changed brPaint call inventory')
+    return machine.quote(work, 'Paint', candidates, prefix='pt_')
+
+
+# Each replay proves a complete history between its stated endpoints.
+# Neither treats an external CALL instruction as a no-op or an oracle.
+PAINT_SITES = ('pt_bytes_brPaint_0', 'ptReads', 'ptLoad', 'ptLayout', 'ptResolved', 'ptSigned', 'ptBack',
+               'ptTo33', 'ptTo58', 'ptTo69', 'ptTo79', 'ptPlaced', 'ptResident')
+PAINT_ARGS = ('tqPrefix', 'tqInvoke', 'tqInputs', 'tqResume', 'tzEntry', 'tzField', 'tzDraw', 'tzCount',
+              'tzWidth', 'tzHeight', 'tzScroll', 'tzCanvas', 'tzFill', 'tuLayout', 'tuPush', 'tuStore',
+              'tuField', 'tuKeep', 'tuReads', 'tuExec', 'tuCanvas', 'tuMove', 'tuSpill', 'tuFill', 'tuReady',
+              'tuLoaded', 'tgLoop', 'tgArgs', 'tgFill', 'tgEntry', 'paintLoadedArguments')
+PAINT_LOOP = ('paintBody', 'paintClear', 'paintFail', 'paintEmpty', 'pwTests', 'pwStep', 'pwWalk',
+              'tsHere', 'tsLater', 'pyCount', 'pyCountZero', 'pyCountPos', 'pyError', 'pyCheck', 'pyArms',
+              'pyRax', 'pyRbp', 'pyRsp', 'pyExit', 'tvFirstPass', 'tvFirstSkip', 'tvSecondPass', 'tvSecondSkip',
+              'tvArgs', 'tvRemaining', 'tvNextRbp', 'tvNextRsp', 'tvNextCount', 'tvNextCursor', 'tvNext',
+              'tmLive', 'tmRead', 'tmLink', 'tmValue', 'tmReturned', 'tmZero', 'tnAdvance', 'tnNext', 'tnHold',
+              'tnDuration', 'tnReturnCost', 'tlCallCost', 'tnLater', 'tnVisit', 'tnLoop', 'paintLoadedCulled',
+              'tlArgs', 'tlSecond', 'tlHere', 'tlSource',
+              'tlSeek', 'paintLoadedVisible', 'tdTest', 'tdSplit', 'paintLoadedDispatch')
+
+
+def _paint(work, source, profile, procs):
+    _, image = _paint_image(work, procs)
+    rows = _paint_rows(source, profile)
+    for job, entry, claims in (('PaintCalls', 'PaintAgreement', PAINT_ARGS),
+                               ('PaintDraws', 'PaintDispatch', PAINT_LOOP)):
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            target = Path(tmp)
+            proof_slice.stage(work, entry, target)
+            _replay(target, job, entry, rows, (*image, *PAINT_SITES, *claims))
+
+
 def _overlay_image(work, procs):
     starts = [i for i, p in enumerate(procs) if p.name == 'rfOverlay']
     require(len(starts) == 1, 'missing or repeated rfOverlay')
@@ -353,3 +433,4 @@ def check(work, source, pin, procs):
     _pointer(work, source, profile, pair)
     _called_fill(work, source, profile)
     _entry_fill(work, source, profile)
+    _paint(work, source, profile, procs)

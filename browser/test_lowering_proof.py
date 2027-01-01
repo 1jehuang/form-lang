@@ -60,7 +60,10 @@ class LoweringProofTest(unittest.TestCase):
         pin = self.repin(source, (source / 'Profile.form').read_bytes())
         with patch.object(lowering_proof, 'PIN', digest.hexdigest()), \
                 self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
-            if module.startswith('Clip'):
+            if module.startswith('Paint'):
+                profile = lowering_proof._stage(self.proofs, source, pin)
+                lowering_proof._paint(self.proofs, source, profile, self.procs)
+            elif module.startswith('Clip'):
                 profile = self.stage_pair(source, pin)
                 lowering_proof._entry_fill(self.proofs, source, profile)
             elif module.startswith('Pair'):
@@ -174,6 +177,88 @@ class LoweringProofTest(unittest.TestCase):
             with patch.object(proof_slice, pin, '0' * 64), \
                     self.assertRaisesRegex(ValueError, 'projection differs'):
                 proof_slice.stage(work, entry, dest)
+
+    def test_paint_projection(self):
+        lowering_proof._stage(self.proofs, self.source, self.pin)
+        lowering_proof._paint_image(self.proofs, self.procs)
+        self.check_projection('PaintAgreement', 'ARGUMENT_PIN')
+        self.check_projection('PaintDispatch', 'DISPATCH_PIN')
+
+    def test_paint_inventory(self):
+        profile = lowering_proof._stage(self.proofs, self.source, self.pin)
+        bodies, contracts, claims = lowering_proof._paint_rows(self.source, profile)
+        self.assertTrue(bodies.startswith(b'string bpBody "body"\nstring bpHtml "html"\n'))
+        self.assertEqual((contracts.count(b'\ncut '), len(claims), len(set(claims))), (46, 154, 154))
+        # Independently recover reachability in approved order, including
+        # inactive callees. Do not rederive any flow from the implementation.
+        rows = [row.split() for row in profile.splitlines() if row.startswith(b'proc ')]
+        edges = {row[1]: row[4:] for row in rows}
+        used, pending = set(), [b'brPaint']
+        while pending:
+            name = pending.pop()
+            if name not in used:
+                used.add(name)
+                pending.extend(edges[name])
+        self.assertEqual(len(used), 31)
+        self.assertEqual(re.findall(rb'(?m)^proc (\w+) ', bodies), [row[1] for row in rows if row[1] in used])
+        for before, after in ((b'flow brCanvas bpHtml bpBody', b'flow brCanvas bpBody bpHtml'),
+                              (b'cut brPaint skip ', b'cut brPaint loop '),
+                              (b'cut brPaintRun control ', b'cut brPaintRun active ')):
+            with self.subTest(row=before), self.assertRaisesRegex(ValueError, 'source obligations'):
+                lowering_proof._paint_rows(self.source, profile.replace(before, after))
+        with self.assertRaisesRegex(ValueError, 'missing or repeated brPaint'):
+            lowering_proof._paint_image(self.proofs, [p for p in self.procs if p.name != 'brPaint'])
+
+    def test_paint_loaded_operands(self):
+        profile = lowering_proof._stage(self.proofs, self.source, self.pin)
+        # Change both operands and RX. Wrong Doc field, argument, skip,
+        # cursor reload, stride, signed backedge and RET value still encode.
+        for j, old, new in ((5, 0x58, 0x68), (29, 0xe0, 0xd8), (43, 0x35, 0x30), (56, 0xf0, 0xf8),
+                            (59, 64, 32), (68, 0xffffff73, 0xffffff77), (76, 1, 0)):
+            with self.subTest(site=j):
+                wrong = self.changed_operand('brPaint', j, old, new)
+                machine.verify(lowering_proof._paint_image(self.proofs, wrong))
+                with self.assertRaisesRegex(ValueError, 'declaration ptLayout failed type checking'):
+                    lowering_proof._paint(self.proofs, self.source, profile, wrong)
+
+    def test_paint_matching_wrong_source(self):
+        # Each reapproved program still matches its own flow, but must no
+        # longer prove the original resumable entry, skip, call or return.
+        cases = (
+            ('tqPrefix', b'flow brPaint ', b'top width height color', b'top height width color',
+             b'v4 v2 v3 v6', b'v4 v3 v2 v6'),
+            ('pwStep', b'cut brPaint skip ', b'n = n - 1', b'n = n - 2', b'sat x3 (n 0x1)', b'sat x3 (n 0x2)'),
+            ('tsHere', b'cut brPaint loop ', b'call brPaintRun d r', b'call brPaintRun d d', b'c3 x1 x2', b'c3 x1 x1'),
+            ('paintBody', b'cut brPaint loop ', b'fail:\nreturn 0', b'fail:\nreturn 1',
+             b'(ret (n 0x0))', b'(ret (n 0x1))'))
+        for goal, prefix, old, new, before, after in cases:
+            with self.subTest(goal=goal):
+                source = self.work / goal
+                shutil.copytree(self.source, source)
+                path = source / 'Paint.form'
+                text = path.read_bytes()
+                body, = re.findall(rb'(?ms)^proc brPaint .*?^end\n', text)
+                self.assertEqual(body.count(old), 1)
+                path.write_bytes(text.replace(body, body.replace(old, new)))
+                profile = (source / 'Profile.form').read_bytes()
+                row, = [line for line in profile.splitlines() if line.startswith(prefix)]
+                self.assertEqual(row.count(before), 1)
+                pin = self.repin(source, profile.replace(row, row.replace(before, after)), b'Paint')
+                approved = lowering_proof._stage(self.proofs, source, pin)
+                with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
+                    lowering_proof._paint(self.proofs, source, approved, self.procs)
+
+    def test_paint_culled_duration(self):
+        self.check_changed_term('PaintVisit', 'tnReturnCost', ':= tnCost ib0e', ':= tnCost ib0d')
+
+    def test_paint_visible_duration(self):
+        self.check_changed_term('PaintVisit', 'tlCallCost', ':= tnCost ib18', ':= tnCost ib17')
+
+    def test_paint_visible_cursor(self):
+        self.check_changed_term('PaintVisible', 'tlArgs', 'Eq Nat (a three) p ->', 'Eq Nat (a three) d ->')
+
+    def test_paint_observes_returned_ram(self):
+        self.check_changed_term('PaintStop', 'tmReturned', 'let out := gdRam z;\n  forall', 'let out := m;\n  forall')
 
     def test_clip_loaded_operands(self):
         profile = lowering_proof._stage(self.proofs, self.source, self.pin)

@@ -1,0 +1,136 @@
+import PaintSites
+import StackWords
+
+# Fetch all 82 sites from RAM. The decoder gets the site count, not the
+# instruction boundaries, register operands, frame size or branch targets.
+theorem ptReads : BmReads ptImage ptText ib52 :=
+  let read := BmReads ptImage ptText ib52;
+  let run := BmRuns ptImage pt_pp0_0 ptText ib52;
+  @and_left read run (@and_right (SjPage ptImage pt_pp0_0 ptText) (And read run) verifiedPaint)
+
+theorem ptLoad (m : SpMap) (b : Nat) (loaded : GbAt b ptText m) :
+    Eq SiImage (ptLoaded m b) (seLink b ptImage) :=
+  congr SeImage SiImage (seLink b) (bmRead ib52 m b) ptImage (ptReads m b loaded)
+
+# The external CALLs retain their signed operands and use the same map as
+# the local jumps. No claim that a callee is present in this isolated text.
+def ptRel (a c ip : Nat) (d : SpMap) : Nat := d (encRel32 ip a c ibff ibff)
+def ptCanvas (b : Nat) : Nat := ptRel ib24 ibef (add b ib60) (seLookup b ptImage)
+def ptFill (b : Nat) : Nat := ptRel ibe8 ib8e (add b ib84) (seLookup b ptImage)
+def ptRun (b : Nat) : Nat := ptRel ib8a ibfc (add b ibe2) (seLookup b ptImage)
+
+def ptDoneOff : Nat := add encRadix ib11
+def ptFailOff : Nat := add encRadix ib36
+def ptBackIp (b : Nat) : Nat := encRel32 (add b ptDoneOff) ib73 ibff ibff ibff
+
+# Abstract the three CALL operand functions while counting bytes, so the
+# checker need not normalize thousands of modular predecessors. Check the
+# cut against the complete quote at the actual signed interpretation.
+def ptDrop3 (l : SeImage) : SeImage := rsDrop (rsDrop (rsDrop l))
+def ptCalls (f : Nat -> Nat -> Nat -> SpMap -> Nat) : SeImage :=
+  seAppend (bmImage (rsTake pt_pp0_0 ib18) pt_dd0_0)
+    (sePush (seOrd so_C (f ib24 ibef) ib60 (ice8 (ic24 (icef (icff (icff nil))))))
+    (seAppend (bmImage (rsTake pt_pp0_25 ib07) pt_dd0_25)
+    (sePush (seOrd so_C (f ibe8 ib8e) ib60 (ice8 (ice8 (ic8e (icff (icff nil))))))
+    (seAppend (ptDrop3 (bmImage (rsTake pt_pp0_30 ib1b) pt_dd0_30))
+    (sePush (seOrd so_C (f ib8a ibfc) ib60 (ice8 (ic8a (icfc (icff (icff nil))))))
+      (ptDrop3 (bmImage pt_pp0_55 pt_dd0_55)))))))
+
+theorem ptView : Eq SeImage ptImage (ptCalls ptRel) := refl SeImage ptImage
+
+# Normalize the resolver once, without unfolding lookups. The two
+# skip branches share a target: 173 + 53 = 213 + 13 = 226. The other
+# short branches yield 148 + 125 = 273 and 301 + 9 = 310.
+theorem ptLayout (b : Nat) (d : SpMap) (f : Nat -> Nat -> Nat -> SpMap -> Nat) :
+    Eq SiImage (seResolve d (ptCalls f) b)
+      (ptBlock (f ib24 ibef (add b ib60) d) (f ibe8 ib8e (add b ib84) d) (f ib8a ibfc (add b ibe2) d)
+        (d (swWord (add b ptDoneOff))) (d (swWord (add b ibe2)))
+        (d (ptBackIp b)) (d (swWord (add b ptFailOff)))) :=
+  refl SiImage (seResolve d (ptCalls f) b)
+
+def ptLinked (b : Nat) : SiImage :=
+  let d := seLookup b ptImage;
+  ptBlock (ptCanvas b) (ptFill b) (ptRun b)
+    (d (swWord (add b ptDoneOff))) (d (swWord (add b ibe2)))
+    (d (ptBackIp b)) (d (swWord (add b ptFailOff)))
+
+theorem ptResolved (b : Nat) : Eq SiImage (seLink b ptImage) (ptLinked b) :=
+  let d := seLookup b ptImage;
+  symm SeImage ptImage (ptCalls ptRel) ptView
+    (fun (l : SeImage) => Eq SiImage (seResolve d l b) (ptLinked b)) (ptLayout b d ptRel)
+
+def PtFits (b : Nat) : Prop := Lt (add b (siLength ptText)) swBase
+
+theorem ptBound (b : Nat) (fits : PtFits b) (off : Nat) (within : Le off (siLength ptText)) :
+    Lt (add b off) swBase :=
+  le_trans (succ (add b off)) (succ (add b (siLength ptText))) swBase
+    (add_le_add_l off (siLength ptText) b within) fits
+
+# The near JMP at site 68 has signed displacement 73 ff ff ff = -141.
+# Its post-IP b+273 fits, and the 141 decrements leave b+132, even at b=0.
+theorem ptSigned (ip : Nat) : Eq Nat (encRel32 ip ib73 ibff ibff ibff) (swSub ip ib8d) :=
+  congr Nat Nat (swSub ip) (encMagnitude ib73 ibff ibff ibff) ib8d (refl Nat ib8d)
+
+theorem ptBack (b : Nat) (fits : PtFits b) : Eq Nat (ptBackIp b) (add b ib84) :=
+  let ip := add b ptDoneOff;
+  trans Nat (ptBackIp b) (swSub ip ib8d) (add b ib84) (ptSigned ip)
+    (sgExact ip (ptBound b fits ptDoneOff decide) ib8d (add b ib84) (refl Nat ip))
+
+# Validate each cut against the entire encoded image. The prefix's byte
+# width identifies the IP and its site count identifies the local PC.
+def ptFront (pc : Nat) : SeImage := bmImage (rsTake pt_pp0_0 pc) pt_dd0_0
+
+theorem ptTarget (b ip off pc : Nat) (r : SeImage) (addr : Eq Nat ip (add b off))
+    (view : Eq SeImage ptImage (seAppend (ptFront pc) r))
+    (count : Eq Nat (clCount (ptFront pc)) pc) (width : Eq Nat (siLength (seText (ptFront pc))) off)
+    (live : Holds (clLive (ptFront pc))) : Eq Nat (seLookup b ptImage ip) pc :=
+  let l := ptFront pc;
+  let q := seAppend l r;
+  let end := width (fun (n : Nat) => Eq Nat (clEnd l b) (add b n)) (clWidth l b);
+  symm Nat ip (add b off) addr (fun (p : Nat) => Eq Nat (seLookup b ptImage p) pc)
+    (symm SeImage ptImage q view (fun (i : SeImage) => Eq Nat (seLookup b i (add b off)) pc)
+      (count (fun (k : Nat) => Eq Nat (seLookup b q (add b off)) k)
+        (end (fun (p : Nat) => Eq Nat (seLookup b q p) (clCount l)) (clLocate r l b live))))
+
+theorem ptTo33 (b : Nat) (fits : PtFits b) : Eq Nat (seLookup b ptImage (ptBackIp b)) ib21 :=
+  ptTarget b (ptBackIp b) ib84 ib21 (ptDrop3 (bmImage pt_pp0_30 pt_dd0_30)) (ptBack b fits)
+    (refl SeImage ptImage) (refl Nat ib21) (refl Nat ib84) decide
+
+theorem ptTo58 (b : Nat) (fits : PtFits b) : Eq Nat (seLookup b ptImage (swWord (add b ibe2))) ib3a :=
+  ptTarget b (swWord (add b ibe2)) ibe2 ib3a (ptDrop3 (bmImage pt_pp0_55 pt_dd0_55))
+    (arWord (add b ibe2) (ptBound b fits ibe2 decide))
+    (refl SeImage ptImage) (refl Nat ib3a) (refl Nat ibe2) decide
+
+theorem ptTo69 (b : Nat) (fits : PtFits b) : Eq Nat (seLookup b ptImage (swWord (add b ptDoneOff))) ib45 :=
+  ptTarget b (swWord (add b ptDoneOff)) ptDoneOff ib45 (rsDrop (ptDrop3 (bmImage pt_pp0_65 pt_dd0_65)))
+    (arWord (add b ptDoneOff) (ptBound b fits ptDoneOff decide))
+    (refl SeImage ptImage) (refl Nat ib45) (refl Nat ptDoneOff) decide
+
+theorem ptTo79 (b : Nat) (fits : PtFits b) : Eq Nat (seLookup b ptImage (swWord (add b ptFailOff))) ib4f :=
+  ptTarget b (swWord (add b ptFailOff)) ptFailOff ib4f (rsDrop (ptDrop3 (bmImage pt_pp0_75 pt_dd0_75)))
+    (arWord (add b ptFailOff) (ptBound b fits ptFailOff decide))
+    (refl SeImage ptImage) (refl Nat ib4f) (refl Nat ptFailOff) decide
+
+theorem ptPlaced (b : Nat) (fits : PtFits b) :
+    Eq SiImage (seLink b ptImage) (ptExpected (ptCanvas b) (ptFill b) (ptRun b)) :=
+  let d := seLookup b ptImage;
+  let done := d (swWord (add b ptDoneOff));
+  let skip := d (swWord (add b ibe2));
+  let loop := d (ptBackIp b);
+  let laid := fun (w x y z : Nat) => Eq SiImage (seLink b ptImage)
+    (ptBlock (ptCanvas b) (ptFill b) (ptRun b) w x y z);
+  let fail := ptTo79 b fits (laid done skip loop) (ptResolved b);
+  let back := ptTo33 b fits (fun (k : Nat) => laid done skip k ib4f) fail;
+  let next := ptTo58 b fits (fun (k : Nat) => laid done k ib21 ib4f) back;
+  ptTo69 b fits (fun (k : Nat) => laid k ib3a ib21 ib4f) next
+
+theorem ptCode (b : Nat) (fits : PtFits b) :
+    PtCode (siCode (seLink b ptImage)) (ptCanvas b) (ptFill b) (ptRun b) :=
+  fun (j : Nat) => congr SiImage SxSite (fun (i : SiImage) => siCode i j)
+    (seLink b ptImage) (ptExpected (ptCanvas b) (ptFill b) (ptRun b)) (ptPlaced b fits)
+
+theorem ptResident (m : SpMap) (b : Nat) (loaded : GbAt b ptText m)
+    (fits : Lt (add b (siLength ptText)) swBase) :
+    PtCode (siCode (ptLoaded m b)) (ptCanvas b) (ptFill b) (ptRun b) :=
+  symm SiImage (ptLoaded m b) (seLink b ptImage) (ptLoad m b loaded)
+    (fun (i : SiImage) => PtCode (siCode i) (ptCanvas b) (ptFill b) (ptRun b)) (ptCode b fits)

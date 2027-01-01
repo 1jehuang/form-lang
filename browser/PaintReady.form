@@ -1,0 +1,137 @@
+import CssTypes
+import PaintStart
+import PaintPlacement
+
+# Only the eight words actually established at site 24 must survive.
+# No equality of the rest of RAM, of Doc fields, or of scratch registers.
+def TuCopies (fp : Nat) (before after : SpMap) : Prop := forall (i : Nat), Le i seven ->
+  Eq Nat (tuHome fp after (mul i eight)) (tuHome fp before (mul i eight))
+
+structure TuResume (r before a u : SpMap) : Prop where
+  bp : Eq Nat (a eight) (tzBase r);
+  sp : Eq Nat (a seven) (tuSp r);
+  color : Lt (a zero) swBase;
+  bytes : BlBytes u;
+  copies : TuCopies (tzBase r) before u
+
+theorem tuMove (r m before after : SpMap) (layout : TuLayout (tzBase r))
+    (homes : TuHomes r m before) (copies : TuCopies (tzBase r) before after) : TuHomes r m after :=
+  let fp := tzBase r;
+  let saved := sgZero fp (TuLayout_fit fp layout)
+    (fun (p : Nat) => Eq Nat (srLoad after p eight) (srLoad before p eight)) (copies zero decide);
+  let read := fun (i : Nat) (hi : Le i seven) (x : Nat) =>
+    trans Nat (tuHome fp after (mul i eight)) (tuHome fp before (mul i eight)) x (copies i hi);
+  TuHomes_mk r m after
+    (trans Nat (srLoad after fp eight) (srLoad before fp eight) (r eight) saved (TuHomes_saved r m before homes))
+    (read one decide (r four) (TuHomes_doc r m before homes))
+    (read two decide (tuDraw r m) (TuHomes_draw r m before homes))
+    (read three decide (tuCount r m) (TuHomes_count r m before homes))
+    (read four decide (tuWidth r m) (TuHomes_width r m before homes))
+    (read five decide (tuHeight r m) (TuHomes_height r m before homes))
+    (read six decide (tuScroll r m) (TuHomes_scroll r m before homes))
+    (read seven decide (tuBottom r m) (TuHomes_bottom r m before homes))
+
+# RBP-80 is below every preserved word. This is the only store on the
+# second segment. The bounded value is required for the reload, not here.
+theorem tuSpill (fp : Nat) (layout : TuLayout fp) (a u : SpMap) (bp : Eq Nat (a eight) fp) :
+    TuCopies fp u (tzFillMem a u) :=
+  symm Nat (a eight) fp bp (fun (p : Nat) => TuCopies fp u (tuPut p u ib50 (a zero)))
+    (fun (i : Nat) (hi : Le i seven) =>
+      let j := mul i eight;
+      let gap := le_trans (add j eight) ib40 ib50 (add_le_add_r j ib38 (mul_le_mul_r eight i seven hi) eight) decide;
+      tuKeep fp layout u ib50 (a zero) j (tuHome fp u j) gap decide (refl Nat (tuHome fp u j)))
+
+def tuFillRegs (r m a : SpMap) : SpMap :=
+  tzFillRegs a (r four) (tuWidth r m) (tuHeight r m) (tuScroll r m) (a zero)
+
+structure TuArgs (r m : SpMap) (color : Nat) (v : SpMap) : Prop where
+  bp : Eq Nat (v eight) (tzBase r);
+  sp : Eq Nat (v seven) (tuSp r);
+  doc : Eq Nat (v four) (r four);
+  x : Eq Nat (v three) zero;
+  y : Eq Nat (v two) (tuScroll r m);
+  width : Eq Nat (v one) (tuWidth r m);
+  height : Eq Nat (v five) (tuHeight r m);
+  rgb : Eq Nat (v six) color
+
+def TuFillFrame (r a u : SpMap) : Prop :=
+  forall (q : Nat), SrOutside q (swSub (tzBase r) ib50) eight -> Eq Nat (tzFillMem a u q) (u q)
+
+structure TuFill (code : SxCode) (fi : Nat) (chain : NList) (r m a u world : SpMap) (c : SpConfig) : Prop where
+  state : Eq SpConfig c (blAtSite chain ib20 (tuFillRegs r m a) (tzFillMem a u) world);
+  site : Eq SxSite (code ib20) (ptT32 fi);
+  args : TuArgs r m (a zero) (tuFillRegs r m a);
+  homes : TuHomes r m (tzFillMem a u);
+  color : Eq Nat (tuHome (tzBase r) (tzFillMem a u) ib50) (a zero);
+  bytes : BlBytes (tzFillMem a u);
+  frame : TuFillFrame r a u
+
+# Start with a supplied live site 25, not a claim that CALL has run.
+# Every argument read below is on v, after spilling this state's RAX.
+theorem tuFill (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m before a u world : SpMap)
+    (layout : TuLayout (tzBase r)) (homes : TuHomes r m before) (resume : TuResume r before a u) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (TuFill code fi chain r m a u world)
+      seven (blAtSite chain ib19 a u world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let c := shFinal (spRun step seven (blAtSite chain ib19 a u world));
+  let fp := tzBase r;
+  let bp := TuResume_bp r before a u resume;
+  let sp := TuResume_sp r before a u resume;
+  let v := tzFillMem a u;
+  let live := tuMove r m before u layout homes (TuResume_copies r before a u resume);
+  let kept := tuMove r m u v layout live (tuSpill fp layout a u bp);
+  let read := fun (i x : Nat) => symm Nat (a eight) fp bp (fun (p : Nat) => Eq Nat (tuHome p v i) x);
+  let color := tuNew (a eight) u ib50 (a zero) (TuResume_color r before a u resume);
+  let d := r four;
+  let s := tuScroll r m;
+  let w := tuWidth r m;
+  let h := tuHeight r m;
+  let run := tzFill code ca fi ru sites ip raw env chain a u world d w h s (a zero)
+    (read ib08 d (TuHomes_doc r m v kept)) (read ib30 s (TuHomes_scroll r m v kept))
+    (read ib20 w (TuHomes_width r m v kept)) (read ib28 h (TuHomes_height r m v kept)) color;
+  let args := TuArgs_mk r m (a zero) (tuFillRegs r m a) bp sp (refl Nat d) (refl Nat zero)
+    (refl Nat s) (refl Nat w) (refl Nat h) (refl Nat (a zero));
+  TuFill_mk code fi chain r m a u world c run (sites ib20) args kept
+    (bp (fun (p : Nat) => Eq Nat (tuHome p v ib50) (a zero)) color)
+    (blByteStore u (TuResume_bytes r before a u resume) (swSub (a eight) ib50) eight (a zero))
+    (fun (q : Nat) (miss : SrOutside q (swSub fp ib50) eight) =>
+      srStore_outside u q eight (swSub (a eight) ib50) (a zero)
+        (symm Nat (a eight) fp bp (fun (p : Nat) => SrOutside q (swSub p ib50) eight) miss))
+
+# The continuation refers to the RAM of the actual pre-CALL cut, not a
+# second, unconstrained witness for the geometry. The world may change.
+def TuContinuation (step : SpStep) (code : SxCode) (fi : Nat) (chain : NList) (r m before : SpMap) : Prop :=
+  forall (a u w : SpMap), TuResume r before a u ->
+    BlAfter step (TuFill code fi chain r m a u w) seven (blAtSite chain ib19 a u w)
+
+structure TuReady (step : SpStep) (code : SxCode) (ca fi : Nat) (chain : NList)
+    (r m world : SpMap) (c : SpConfig) : Prop where
+  canvas : TuCanvas code ca chain r m world c;
+  fill : TuContinuation step code fi chain r m (gdRam c)
+
+def TuPrologue (step : SpStep) (code : SxCode) (ca fi : Nat) (chain : NList) (r m world : SpMap) : Prop :=
+  BlAfter step (TuReady step code ca fi chain r m world) ib18 (blAtSite chain ib00 r m world)
+
+theorem tuReady (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : TuEntry r m) :
+    TuPrologue (sxMachine code ip blPermit raw blQuiet env) code ca fi chain r m world :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let c := shFinal (spRun step ib18 (blAtSite chain ib00 r m world));
+  let cut := tuCanvas code ca fi ru sites ip raw env chain r m world entry;
+  let state := TuCanvas_state code ca chain r m world c cut;
+  let homes := symm SpConfig c (blAtSite chain ib18 (tuRegs r m) (tuMem r m) world) state
+    (fun (z : SpConfig) => TuHomes r m (gdRam z)) (TuCanvas_homes code ca chain r m world c cut);
+  TuReady_mk step code ca fi chain r m world c cut
+    (fun (a u w : SpMap) (resume : TuResume r (gdRam c) a u) =>
+      tuFill code ca fi ru sites ip raw env chain r m (gdRam c) a u w (tuLayout r m entry) homes resume)
+
+# Decode the isolated text from the entry RAM itself. Both histories use
+# this same decoded machine. Neither cut executes its CALL instruction.
+theorem tuLoaded (b : Nat) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (loaded : GbAt b ptText m) (fits : PtFits b) (entry : TuEntry r m) :
+    TuPrologue (siMachine b (ptLoaded m b) blPermit raw blQuiet env) (siCode (ptLoaded m b))
+      (ptCanvas b) (ptFill b) chain r m world :=
+  let image := ptLoaded m b;
+  tuReady (siCode image) (ptCanvas b) (ptFill b) (ptRun b) (ptResident m b loaded fits)
+    (siIp b image) (siRaw raw) env chain r m world entry

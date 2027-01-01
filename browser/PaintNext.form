@@ -1,0 +1,128 @@
+import PaintSites
+import LoadedSteps
+import ByteRam
+
+# brPaint 58..68. Load and bump the cursor, then read the count from
+# the resulting RAM. The cursor advances by 64 with word wraparound.
+def tvBumpV (r : SpMap) (p : Nat) : SpMap :=
+  upd (upd (upd r zero p) one ib40) zero (swAdd p ib40)
+def tvBumpU (r m : SpMap) (p : Nat) : SpMap :=
+  srStore m (swSub (r eight) ib10) eight (swAdd p ib40)
+def tvNextU (r m : SpMap) (p n : Nat) : SpMap :=
+  srStore (tvBumpU r m p) (swSub (r eight) ib18) eight (natSub n one)
+
+# The SUB result wraps at zero. Keep that intermediate register update
+# and the actual CMOVB choice, rather than assuming overwrites cancel.
+def tvSubV (r : SpMap) (p n : Nat) : SpMap :=
+  let args := upd (upd (upd (tvBumpV r p) zero n) one one) two zero;
+  upd (sxFlags args) zero (swSub n one)
+def tvMove (q : SpMap) (ge : Bit) : SpMap :=
+  pick SpMap (beq (pick Nat ge zero one) one) (upd q zero zero) q
+def tvNextV (r : SpMap) (p n : Nat) : SpMap := tvMove (tvSubV r p n) (leb one n)
+
+# Zero takes the move of the cleared RDX. A positive word keeps the
+# exact predecessor from SUB. Neither case assumes the loop guard.
+theorem tvRemaining (r : SpMap) (p n : Nat) (nFit : Lt n swBase) :
+    Eq Nat (tvNextV r p n zero) (natSub n one) :=
+  let ge := leb one n;
+  let rest := natSub n one;
+  let P := fun (b : Bit) => Eq Nat (tvMove (tvSubV r p n) b zero) rest;
+  bit_cases ge (P ge)
+    (fun (h : Le one n) => symm Bit ge yes h P
+      (sw_sub_dec n zero rest (trans Nat (swWord n) n (succ rest)
+        (arWord n nFit) (symm Nat (succ rest) n (sub_add_le one n h)))))
+    (fun (h : Same ge no) => symm Bit ge no h P
+      (symm Nat rest zero (sub_eq_zero one n (le_of_not_le one n (bit_no_not ge h)))))
+
+theorem tvNextRbp (r : SpMap) (p n : Nat) : Eq Nat (tvNextV r p n eight) (r eight) :=
+  bitInd (fun (b : Bit) => Eq Nat (tvMove (tvSubV r p n) b eight) (r eight))
+    (refl Nat (r eight)) (refl Nat (r eight)) (leb one n)
+theorem tvNextRsp (r : SpMap) (p n : Nat) : Eq Nat (tvNextV r p n seven) (r seven) :=
+  bitInd (fun (b : Bit) => Eq Nat (tvMove (tvSubV r p n) b seven) (r seven))
+    (refl Nat (r seven)) (refl Nat (r seven)) (leb one n)
+
+theorem tvNextCount (r m : SpMap) (p n : Nat) (nFit : Lt n swBase) :
+    Eq Nat (srLoad (tvNextU r m p n) (swSub (r eight) ib18) eight) (natSub n one) :=
+  brRead (tvBumpU r m p) (swSub (r eight) ib18) (natSub n one)
+    (le_trans (succ (natSub n one)) (succ n) swBase (sub_le one n) nFit)
+
+theorem tvNextCursor (r m : SpMap) (p n : Nat)
+    (apart : BlApart (swSub (r eight) ib10) (swSub (r eight) ib18)) :
+    Eq Nat (srLoad (tvNextU r m p n) (swSub (r eight) ib10) eight) (swAdd p ib40) :=
+  let slot := swSub (r eight) ib10;
+  let a := swBits (add p ib40);
+  let fit := blClip a (leb (nlen a) swWidth) (fun (ok : LenOk swWidth a) => ok);
+  blMiss (tvBumpU r m p) slot (swSub (r eight) ib18) (natSub n one) (swAdd p ib40)
+    apart (brRead m slot (swAdd p ib40) fit)
+
+# Relate the actual frame address and RAX at site 67 to the original
+# frame and the saturated result, even on the conditional move path.
+theorem tvCountStore (chain : NList) (r m world : SpMap) (p n : Nat) (nFit : Lt n swBase) :
+    Eq SpConfig
+      (blAtSite chain ib44 (tvNextV r p n)
+        (srStore (tvBumpU r m p) (swSub (tvNextV r p n eight) ib18) eight (tvNextV r p n zero)) world)
+      (blAtSite chain ib44 (tvNextV r p n) (tvNextU r m p n) world) :=
+  let v := tvNextV r p n;
+  let at := fun (fp x : Nat) => blAtSite chain ib44 v (srStore (tvBumpU r m p) (swSub fp ib18) eight x) world;
+  symm Nat (v eight) (r eight) (tvNextRbp r p n)
+    (fun (fp : Nat) => Eq SpConfig (at fp (v zero)) (at (r eight) (natSub n one)))
+    (congr Nat SpConfig (at (r eight)) (v zero) (natSub n one) (tvRemaining r p n nFit))
+
+theorem tvNext (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (p n : Nat)
+    (readP : Eq Nat (srLoad m (swSub (r eight) ib10) eight) p)
+    (readN : Eq Nat (srLoad (tvBumpU r m p) (swSub (r eight) ib18) eight) n) (nFit : Lt n swBase) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib21 (tvNextV r p n) (tvNextU r m p n) world))
+      ib0b (blAtSite chain ib3a r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (v u : SpMap) => blAtSite chain pc v u world;
+  let edge := fun (pc : Nat) (v u : SpMap) => blPeek chain code pc v u world ip raw env;
+  let bumped := tvBumpU r m p;
+  let data := tvNextU r m p n;
+  let r59 := upd r zero p;
+  let r60 := upd r59 one ib40;
+  let r61 := tvBumpV r p;
+  let r63 := upd r61 zero n;
+  let r64 := upd r63 one one;
+  let r65 := upd r64 two zero;
+  let r66 := tvSubV r p n;
+  let r67 := tvNextV r p n;
+  let c58 := at ib3a r m;
+  let c59 := at ib3b r59 m;
+  let c60 := at ib3c r60 m;
+  let c61 := at ib3d r61 m;
+  let c62 := at ib3e r61 bumped;
+  let c63 := at ib3f r63 bumped;
+  let c64 := at ib40 r64 bumped;
+  let c65 := at ib41 r65 bumped;
+  let c66 := at ib42 r66 bumped;
+  let c67 := at ib43 r67 bumped;
+  let c68 := at ib44 r67 data;
+  let end := at ib21 r67 data;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e58 := edge ib3a r m ptT58 c59 (sites ib3a)
+    (congr Nat SpConfig (fun (x : Nat) => at ib3b (upd r zero x) m)
+      (srLoad m (swSub (r eight) ib10) eight) p readP);
+  let e59 := edge ib3b r59 m ptT59 c60 (sites ib3b) (refl SpConfig c60);
+  let e60 := edge ib3c r60 m ptT60 c61 (sites ib3c) (refl SpConfig c61);
+  let e61 := edge ib3d r61 m ptT61 c62 (sites ib3d) (refl SpConfig c62);
+  let e62 := edge ib3e r61 bumped ptT62 c63 (sites ib3e)
+    (congr Nat SpConfig (fun (x : Nat) => at ib3f (upd r61 zero x) bumped)
+      (srLoad bumped (swSub (r eight) ib18) eight) n readN);
+  let e63 := edge ib3f r63 bumped ptT63 c64 (sites ib3f) (refl SpConfig c64);
+  let e64 := edge ib40 r64 bumped ptT64 c65 (sites ib40) (refl SpConfig c65);
+  let e65 := edge ib41 r65 bumped ptT65 c66 (sites ib41) (refl SpConfig c66);
+  let e66 := edge ib42 r66 bumped ptT66 c67 (sites ib42) (refl SpConfig c67);
+  let e67 := edge ib43 r67 bumped ptT67 c68 (sites ib43) (tvCountStore chain r m world p n nFit);
+  let e68 := edge ib44 r67 data (ptT68 ib21) end (sites ib44) (refl SpConfig end);
+  blStep step post ib0a c58 c59 e58
+    (blStep step post ib09 c59 c60 e59
+    (blStep step post ib08 c60 c61 e60
+    (blStep step post ib07 c61 c62 e61
+    (blStep step post ib06 c62 c63 e62
+    (blStep step post ib05 c63 c64 e63
+    (blStep step post ib04 c64 c65 e64
+    (blStep step post ib03 c65 c66 e65
+    (blStep step post ib02 c66 c67 e66
+    (blStep step post ib01 c67 c68 e67 e68)))))))))

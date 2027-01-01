@@ -1,0 +1,241 @@
+import PaintSites
+import LoadedSteps
+import ByteRam
+
+# brPaint 37..43. Only y is touched before the first branch. The bottom
+# read is from the live frame after saving y, not from the original RAM.
+def tvFirstU (r m : SpMap) (y : Nat) : SpMap := srStore m (swSub (r eight) ib40) eight y
+def tvFirstV (r : SpMap) (p y bottom : Nat) : SpMap :=
+  let field := upd (upd r zero p) zero y;
+  sxFlags (upd (upd field zero y) one bottom)
+
+theorem tvLoad (chain : NList) (world : SpMap) (pc : Nat) (r m : SpMap) (dst a x : Nat)
+    (read : Eq Nat (srLoad m a eight) x) :
+    Eq SpConfig (blAtSite chain pc (upd r dst (srLoad m a eight)) m world)
+      (blAtSite chain pc (upd r dst x) m world) :=
+  congr Nat SpConfig (fun (v : Nat) => blAtSite chain pc (upd r dst v) m world) (srLoad m a eight) x read
+
+# CMP leaves CF clear for bottom <= y. JAE jumps on clear CF.
+def tvJae (ge : Bit) : Nat := pick Nat (notB (beq (pick Nat ge zero one) one)) ib3a ib2c
+
+theorem tvFirst (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (p y bottom : Nat)
+    (readP : Eq Nat (srLoad m (swSub (r eight) ib10) eight) p)
+    (readY : Eq Nat (srLoad m (swAdd p ib18) eight) y) (yFit : Lt y swBase)
+    (readBottom : Eq Nat (srLoad (tvFirstU r m y) (swSub (r eight) ib38) eight) bottom)
+    (ge : Bit) (cmp : Same (leb bottom y) ge) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c
+        (blAtSite chain (tvJae ge) (tvFirstV r p y bottom) (tvFirstU r m y) world))
+      ib07 (blAtSite chain ib25 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (v u : SpMap) => blAtSite chain pc v u world;
+  let edge := fun (pc : Nat) (v u : SpMap) => blPeek chain code pc v u world ip raw env;
+  let load := tvLoad chain world;
+  let slot := swSub (r eight) ib40;
+  let saved := tvFirstU r m y;
+  let r38 := upd r zero p;
+  let r39 := upd r38 zero y;
+  let r41 := upd r39 zero y;
+  let r42 := upd r41 one bottom;
+  let r43 := tvFirstV r p y bottom;
+  let c37 := at ib25 r m;
+  let c38 := at ib26 r38 m;
+  let c39 := at ib27 r39 m;
+  let c40 := at ib28 r39 saved;
+  let c41 := at ib29 r41 saved;
+  let c42 := at ib2a r42 saved;
+  let c43 := at ib2b r43 saved;
+  let end := at (tvJae ge) r43 saved;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e37 := edge ib25 r m ptT37 c38 (sites ib25)
+    (load ib26 r m zero (swSub (r eight) ib10) p readP);
+  let e38 := edge ib26 r38 m ptT38 c39 (sites ib26)
+    (load ib27 r38 m zero (swAdd p ib18) y readY);
+  let e39 := edge ib27 r39 m ptT39 c40 (sites ib27) (refl SpConfig c40);
+  let e40 := edge ib28 r39 saved ptT40 c41 (sites ib28)
+    (load ib29 r39 saved zero slot y (brRead m slot y yFit));
+  let e41 := edge ib29 r41 saved ptT41 c42 (sites ib29)
+    (load ib2a r41 saved one (swSub (r eight) ib38) bottom readBottom);
+  let e42 := edge ib2a r42 saved ptT42 c43 (sites ib2a) (refl SpConfig c43);
+  let e43 := edge ib2b r43 saved (ptT43 ib3a) end (sites ib2b)
+    (congr Bit SpConfig (fun (b : Bit) => at (tvJae b) r43 saved) (leb bottom y) ge cmp);
+  blStep step post ib06 c37 c38 e37
+    (blStep step post ib05 c38 c39 e38
+    (blStep step post ib04 c39 c40 e39
+    (blStep step post ib03 c40 c41 e40
+    (blStep step post ib02 c41 c42 e41
+    (blStep step post ib01 c42 c43 e42 e43)))))
+
+theorem tvFirstPass (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (p y bottom : Nat)
+    (readP : Eq Nat (srLoad m (swSub (r eight) ib10) eight) p)
+    (readY : Eq Nat (srLoad m (swAdd p ib18) eight) y) (yFit : Lt y swBase)
+    (readBottom : Eq Nat (srLoad (tvFirstU r m y) (swSub (r eight) ib38) eight) bottom)
+    (guard : Lt y bottom) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c
+        (blAtSite chain ib2c (tvFirstV r p y bottom) (tvFirstU r m y) world))
+      ib07 (blAtSite chain ib25 r m world) :=
+  let below := Same (leb bottom y) no;
+  tvFirst code ca fi ru sites ip raw env chain r m world p y bottom readP readY yFit readBottom no
+    (bit_cases (leb bottom y) below
+      (fun (ge : Le bottom y) => not_lt_le y bottom guard ge below) (fun (lt : below) => lt))
+
+theorem tvFirstSkip (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (p y bottom : Nat)
+    (readP : Eq Nat (srLoad m (swSub (r eight) ib10) eight) p)
+    (readY : Eq Nat (srLoad m (swAdd p ib18) eight) y) (yFit : Lt y swBase)
+    (readBottom : Eq Nat (srLoad (tvFirstU r m y) (swSub (r eight) ib38) eight) bottom)
+    (guard : Le bottom y) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c
+        (blAtSite chain ib3a (tvFirstV r p y bottom) (tvFirstU r m y) world))
+      ib07 (blAtSite chain ib25 r m world) :=
+  tvFirst code ca fi ru sites ip raw env chain r m world p y bottom readP readY yFit readBottom yes guard
+
+# brPaint 44..54. The height field is reached only on the fallthrough.
+# Its spill is overwritten by h+y. The word addition need not be exact
+# as a natural sum, even though its result reloads without truncation.
+def tvHeightU (r m : SpMap) (h : Nat) : SpMap := srStore m (swSub (r eight) ib48) eight h
+def tvSecondU (r m : SpMap) (h y : Nat) : SpMap :=
+  srStore (tvHeightU r m h) (swSub (r eight) ib48) eight (swAdd h y)
+def tvSecondV (r : SpMap) (p h y top : Nat) : SpMap :=
+  let field := upd (upd r zero p) zero h;
+  let added := upd (upd (upd field zero h) one y) zero (swAdd h y);
+  sxFlags (upd (upd added zero (swAdd h y)) one top)
+
+# JBE also accepts equality. Strip matching successors from both inputs
+# to compare the disjunction of the actual carry and zero bits with <=.
+def tvJump (x y : Nat) : Bit :=
+  orB (beq (pick Nat (leb y x) zero one) one) (beq (pick Nat (beq x y) one zero) one)
+
+theorem tvJbe : forall (x y : Nat), Same (tvJump x y) (leb x y) :=
+  let P := fun (x y : Nat) => Same (tvJump x y) (leb x y);
+  natInd (fun (x : Nat) => forall (y : Nat), P x y)
+    (fun (y : Nat) => nat_cases y (P zero) (refl Bit yes) (fun (n : Nat) => refl Bit yes))
+    (fun (x : Nat) (ih : forall (y : Nat), P x y) (y : Nat) =>
+      nat_cases y (P (succ x)) (refl Bit no) ih)
+
+theorem tvSecond (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (p h y top : Nat)
+    (readP : Eq Nat (srLoad m (swSub (r eight) ib10) eight) p)
+    (readH : Eq Nat (srLoad m (swAdd p ib28) eight) h) (hFit : Lt h swBase)
+    (readY : Eq Nat (srLoad (tvHeightU r m h) (swSub (r eight) ib40) eight) y)
+    (readTop : Eq Nat (srLoad (tvSecondU r m h y) (swSub (r eight) ib30) eight) top)
+    (skip : Bit) (cmp : Same (leb (swAdd h y) top) skip) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c
+        (blAtSite chain (pick Nat skip ib3a ib37) (tvSecondV r p h y top) (tvSecondU r m h y) world))
+      ib0b (blAtSite chain ib2c r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (v u : SpMap) => blAtSite chain pc v u world;
+  let edge := fun (pc : Nat) (v u : SpMap) => blPeek chain code pc v u world ip raw env;
+  let load := tvLoad chain world;
+  let slot := swSub (r eight) ib48;
+  let sum := swAdd h y;
+  let a := swBits (add h y);
+  let fit := blClip a (leb (nlen a) swWidth) (fun (ok : LenOk swWidth a) => ok);
+  let saved := tvHeightU r m h;
+  let data := tvSecondU r m h y;
+  let r45 := upd r zero p;
+  let r46 := upd r45 zero h;
+  let r48 := upd r46 zero h;
+  let r49 := upd r48 one y;
+  let r50 := upd r49 zero sum;
+  let r52 := upd r50 zero sum;
+  let r53 := upd r52 one top;
+  let r54 := tvSecondV r p h y top;
+  let c44 := at ib2c r m;
+  let c45 := at ib2d r45 m;
+  let c46 := at ib2e r46 m;
+  let c47 := at ib2f r46 saved;
+  let c48 := at ib30 r48 saved;
+  let c49 := at ib31 r49 saved;
+  let c50 := at ib32 r50 saved;
+  let c51 := at ib33 r50 data;
+  let c52 := at ib34 r52 data;
+  let c53 := at ib35 r53 data;
+  let c54 := at ib36 r54 data;
+  let end := at (pick Nat skip ib3a ib37) r54 data;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e44 := edge ib2c r m ptT44 c45 (sites ib2c)
+    (load ib2d r m zero (swSub (r eight) ib10) p readP);
+  let e45 := edge ib2d r45 m ptT45 c46 (sites ib2d)
+    (load ib2e r45 m zero (swAdd p ib28) h readH);
+  let e46 := edge ib2e r46 m ptT46 c47 (sites ib2e) (refl SpConfig c47);
+  let e47 := edge ib2f r46 saved ptT47 c48 (sites ib2f)
+    (load ib30 r46 saved zero slot h (brRead m slot h hFit));
+  let e48 := edge ib30 r48 saved ptT48 c49 (sites ib30)
+    (load ib31 r48 saved one (swSub (r eight) ib40) y readY);
+  let e49 := edge ib31 r49 saved ptT49 c50 (sites ib31) (refl SpConfig c50);
+  let e50 := edge ib32 r50 saved ptT50 c51 (sites ib32) (refl SpConfig c51);
+  let e51 := edge ib33 r50 data ptT51 c52 (sites ib33)
+    (load ib34 r50 data zero slot sum (brRead saved slot sum fit));
+  let e52 := edge ib34 r52 data ptT52 c53 (sites ib34)
+    (load ib35 r52 data one (swSub (r eight) ib30) top readTop);
+  let e53 := edge ib35 r53 data ptT53 c54 (sites ib35) (refl SpConfig c54);
+  let e54 := edge ib36 r54 data (ptT54 ib3a) end (sites ib36)
+    (congr Bit SpConfig (fun (b : Bit) => at (pick Nat b ib3a ib37) r54 data)
+      (tvJump sum top) skip (trans Bit (tvJump sum top) (leb sum top) skip (tvJbe sum top) cmp));
+  blStep step post ib0a c44 c45 e44
+    (blStep step post ib09 c45 c46 e45
+    (blStep step post ib08 c46 c47 e46
+    (blStep step post ib07 c47 c48 e47
+    (blStep step post ib06 c48 c49 e48
+    (blStep step post ib05 c49 c50 e49
+    (blStep step post ib04 c50 c51 e50
+    (blStep step post ib03 c51 c52 e51
+    (blStep step post ib02 c52 c53 e52
+    (blStep step post ib01 c53 c54 e53 e54)))))))))
+
+theorem tvSecondPass (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (p h y top : Nat)
+    (readP : Eq Nat (srLoad m (swSub (r eight) ib10) eight) p)
+    (readH : Eq Nat (srLoad m (swAdd p ib28) eight) h) (hFit : Lt h swBase)
+    (readY : Eq Nat (srLoad (tvHeightU r m h) (swSub (r eight) ib40) eight) y)
+    (readTop : Eq Nat (srLoad (tvSecondU r m h y) (swSub (r eight) ib30) eight) top)
+    (guard : Lt top (swAdd h y)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c
+        (blAtSite chain ib37 (tvSecondV r p h y top) (tvSecondU r m h y) world))
+      ib0b (blAtSite chain ib2c r m world) :=
+  let sum := swAdd h y;
+  let above := Same (leb sum top) no;
+  tvSecond code ca fi ru sites ip raw env chain r m world p h y top readP readH hFit readY readTop no
+    (bit_cases (leb sum top) above
+      (fun (le : Le sum top) => not_lt_le top sum guard le above) (fun (gt : above) => gt))
+
+theorem tvSecondSkip (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (p h y top : Nat)
+    (readP : Eq Nat (srLoad m (swSub (r eight) ib10) eight) p)
+    (readH : Eq Nat (srLoad m (swAdd p ib28) eight) h) (hFit : Lt h swBase)
+    (readY : Eq Nat (srLoad (tvHeightU r m h) (swSub (r eight) ib40) eight) y)
+    (readTop : Eq Nat (srLoad (tvSecondU r m h y) (swSub (r eight) ib30) eight) top)
+    (guard : Le (swAdd h y) top) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c
+        (blAtSite chain ib3a (tvSecondV r p h y top) (tvSecondU r m h y) world))
+      ib0b (blAtSite chain ib2c r m world) :=
+  tvSecond code ca fi ru sites ip raw env chain r m world p h y top readP readH hFit readY readTop yes guard
+
+# Reload both arguments in ABI order. Stop before the CALL at 57.
+def tvArgsV (r : SpMap) (d p : Nat) : SpMap := upd (upd r four d) three p
+
+theorem tvArgs (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (d p : Nat)
+    (readD : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (readP : Eq Nat (srLoad m (swSub (r eight) ib10) eight) p) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib39 (tvArgsV r d p) m world))
+      ib02 (blAtSite chain ib37 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let r56 := upd r four d;
+  let c55 := blAtSite chain ib37 r m world;
+  let c56 := blAtSite chain ib38 r56 m world;
+  let c57 := blAtSite chain ib39 (tvArgsV r d p) m world;
+  let e55 := blPeek chain code ib37 r m world ip raw env ptT55 c56 (sites ib37)
+    (tvLoad chain world ib38 r m four (swSub (r eight) ib08) d readD);
+  let e56 := blPeek chain code ib38 r56 m world ip raw env ptT56 c57 (sites ib38)
+    (tvLoad chain world ib39 r56 m three (swSub (r eight) ib10) p readP);
+  blStep step (fun (c : SpConfig) => Eq SpConfig c c57) ib01 c55 c56 e55 e56

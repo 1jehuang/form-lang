@@ -1,0 +1,65 @@
+import PaintWalk
+
+# Strict viewport tests, with the same wrapping addition as the source.
+def TsVisible (m : SpMap) (top bottom p : Nat) : Prop :=
+  And (Lt (pwY m p) bottom) (Lt top (swAdd (pwH m p) (pwY m p)))
+
+# The third call hook is brPaintRun. Its actual operands and current RAM
+# must match the requested invocation. Do not execute its continuation.
+def TsCall (d target : Nat) (m : SpMap) (doc cursor : Nat) (out : SpMap) : Prop :=
+  And (Eq Nat doc d) (And (Eq Nat cursor target) (Eq SpMap out m))
+
+def tsStop (d target : Nat) (m : SpMap) : PwCut :=
+  let reject := fun (s : PxMem) => FFalse;
+  let ret := fun (v : Av) => reject;
+  let test := fun (cond : Nat -> Nat -> Prop) (x y : Av) (t f : PxMem -> Prop) (s : PxMem) =>
+    FChoice (cond (avN x) (avN y)) (t s) (f s);
+  let forbid := fun (a i v : Av) (k : PxMem -> Prop) => reject;
+  let canvas := fun (a : Av) (k : Av -> PxMem -> Prop) => reject;
+  let fill := fun (a b c e f g : Av) (k : Av -> PxMem -> Prop) => reject;
+  let run := fun (a r : Av) (k : Av -> PxMem -> Prop) (s : PxMem) =>
+    TsCall d target m (avN a) (avN r) (s Nat);
+  ArchBody_brPaint_loop Av (PxMem -> Prop) avLit ret (test (Eq Nat)) (test Lt)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) pwDeny pwDeny pwDeny pwDeny pwDeny pwRead
+    forbid forbid forbid forbid canvas fill run pwBlock pwBlock
+
+# The only terminal rule starts the reflected loop at a live record and
+# admits no jumps. Earlier loop/skip steps reject every call and write.
+def TsHit (loop : PwCut) (d target top bottom : Nat) (m : SpMap) : Prop :=
+  forall (n : Nat), pwAt (tsStop d target m) d target (succ n) top bottom m ->
+    pwAt loop d target (succ n) top bottom m
+
+def TsSeek (d p n top bottom : Nat) (m : SpMap) (target : Nat) : Prop :=
+  forall (loop skip : PwCut), TsHit loop d target top bottom m -> PwVisit loop skip ->
+    PwAdvance loop skip -> pwAt loop d p n top bottom m
+
+theorem tsHere (d p n top bottom : Nat) (m : SpMap) (yesHit : TsVisible m top bottom p) :
+    TsSeek d p (succ n) top bottom m p :=
+  fun (loop skip : PwCut) (hit : TsHit loop d p top bottom m) (visit : PwVisit loop skip)
+      (advance : PwAdvance loop skip) =>
+    let first := Lt (pwY m p) bottom;
+    let second := Lt top (swAdd (pwH m p) (pwY m p));
+    let call := TsCall d p m d p m;
+    let near := FChoice second call FFalse;
+    hit n (fNo (Eq Nat (succ n) zero) FFalse (FChoice first near FFalse)
+      (fun (bad : Eq Nat (succ n) zero) (X : Prop) => succ_ne_zero n X bad)
+      (fYes first near FFalse (@and_left first second yesHit)
+        (fYes second call FFalse (@and_right first second yesHit)
+          (and_intro (eq_refl d) (and_intro (eq_refl p) (eq_refl m))))))
+
+# Prepend one hidden iteration. The reflected skip cut itself supplies the
+# next cursor and decreased count, preserving the document, bounds and RAM.
+theorem tsLater (d p n top bottom : Nat) (m : SpMap) (target : Nat)
+    (hidden : PwHidden (pwY m p) (pwH m p) top bottom)
+    (tail : TsSeek d (pwNext p) n top bottom m target) : TsSeek d p (succ n) top bottom m target :=
+  fun (loop skip : PwCut) (hit : TsHit loop d target top bottom m) (visit : PwVisit loop skip)
+      (advance : PwAdvance loop skip) =>
+    let next := pwAt skip d p (succ n) top bottom m;
+    let go := advance d p n top bottom m (tail loop skip hit visit advance);
+    let y := pwY m p;
+    let h := pwH m p;
+    visit d p n top bottom m
+      (fNo (Eq Nat (succ n) zero) FFalse (PwTests y h top bottom next)
+        (fun (bad : Eq Nat (succ n) zero) (X : Prop) => succ_ne_zero n X bad)
+        (pwTests y h top bottom next hidden go))
