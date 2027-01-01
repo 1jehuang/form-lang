@@ -34,7 +34,7 @@ def cross_build(compiler, work):
         frame += struct.pack('<QQ', slot, len(image) // 8) + image
     frame += struct.pack('<QQ', 0, len(resources)) + native.widen(resources)[:-8]
     # Aggregate host tape, not an individual module's 524288-word quota.
-    if len(frame) > 598016 * 8:
+    if len(frame) > 622592 * 8:
         raise ValueError('excess Linux backend input')
     backend = native.kernel('linux', compiler, work)
     _, code, blob = native.stage(backend, frame, native.FORM, 800000)

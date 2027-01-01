@@ -85,24 +85,29 @@ The version identifies the development kit, not a certification of the
 kernel, host or real hardware. Pin the compiler independently.
 
 Use the compiler and `bootstrap/` from one revision. For a clean start use
-[cold sources](FORM-COLD.md). The combined self-host bundle limit grew from
-589,824 to 598,016 cells without changing user limits. The published 0.7.0
-compiler also reads only 32,999 resource bytes, too few for this checkout.
-To start from that trusted tag instead, update only the two transport
-modules in a temporary copy and use the resulting intermediate for one
-rebuild. Compare the result to the reviewed checkout before use:
+[cold sources](FORM-COLD.md). The combined self-host bundle limit is now
+622,592 cells, without changing individual module or user program limits.
+The saved ISA ends by 7,622,592, below the relocated path at 7,640,000.
+Starting from the previous 598,016-cell host, first rebuild just the
+transport change. For example, in the new checkout with the previous
+compiler and sources at `d6f70246e`:
 
 ```sh
 set -eu
 d=$(mktemp -d)
-git archive v0.7.0 form bootstrap | tar -xf - -C "$d"
+git archive d6f70246e form bootstrap | tar -xf - -C "$d"
 cp bootstrap/linux.form bootstrap/rebuild.form "$d/bootstrap/"
+sed -i 's/7600000/7640000/g' "$d/bootstrap/driver.form"
 (cd "$d" && ./form --rebuild ./intermediate)
 "$d/intermediate" --rebuild "$d/current" --reference form
 cmp "$d/current" form
 ```
 
-From 0.5.0, first rebuild at `b9bfcfdf`, then rebuild 0.6.0 and 0.7.0 in order.
+The 0.7.0 compiler also reads only 32,999 resource bytes. To reach
+`d6f70246e` from that version, use the same intermediate procedure with
+`v0.7.0` as the archive and the transport modules at `d6f70246e`, skipping
+the path relocation. From 0.5.0, first rebuild at `b9bfcfdf`, then rebuild
+0.6.0 and 0.7.0 in order.
 
 The kit's `REVISION` is a separate manifest digest. Before 1.0, bump minor for
 new features or incompatible grammar, proof or ABI changes and patch for
