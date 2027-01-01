@@ -1,0 +1,56 @@
+import LiftPort
+import ClipStack
+
+# Walk the real architectural bank once. Keeping the value predicate
+# abstract avoids normalizing a word-sized bound while reducing upd.
+def UeTail (P : Nat -> Prop) (r : SpMap) (n : Nat) : Prop := forall (i : Nat), P (r (add i n))
+
+theorem ueHead (P : Nat -> Prop) (r : SpMap) (n : Nat) (first : P (r n)) (rest : UeTail P r (succ n)) : UeTail P r n :=
+  fun (i : Nat) => nat_cases i (fun (j : Nat) => P (r (add j n)))
+    (symm Nat (add zero n) n (zero_add n) (fun (j : Nat) => P (r j)) first)
+    (fun (j : Nat) => symm Nat (add (succ j) n) (succ (add j n)) (succ_add n j) (fun (k : Nat) => P (r k)) (rest j))
+
+# Both CMP flags are bits, even without reducing the loaded count.
+theorem ueFlags (P : Nat -> Prop) (r m : SpMap) (low : P zero) (high : P one)
+    (rest : UeTail P r ib0b) : UeTail P (vdRegs r m) sxCarry :=
+  let count := vdCount r m;
+  let carry := bitInd (fun (b : Bit) => P (pick Nat b zero one)) low high (leb zero count);
+  let flag := bitInd (fun (b : Bit) => P (pick Nat b one zero)) high low (beq count zero);
+  let step := ueHead P (vdRegs r m);
+  step sxCarry carry (step sxZero flag (fun (i : Nat) => rest i))
+
+# All indices above the flags are inherited through both stack frames.
+theorem ueHigh (P : Nat -> Prop) (r m : SpMap) (rest : UeTail P r ib0b) : UeTail P (vrRegs r m) ib0b :=
+  fun (i : Nat) => rest i
+
+theorem ueReturn (P : Nat -> Prop) (r m : SpMap) (color : Nat)
+    (flags : UeTail P (vdRegs r m) sxCarry) : UeTail P (vdResult r m color) sxCarry :=
+  fun (i : Nat) => flags i
+
+theorem ueBank (P : Nat -> Prop) (r m v : SpMap) (low : P zero) (white : P (v zero))
+    (doc : P (r four)) (read : forall (i : Nat), P (tuDoc r m i))
+    (sp : P (tuFillRegs r m v seven)) (bp : P (tuFillRegs r m v eight)) (flags : UeTail P v sxCarry) :
+    forall (i : Nat), P (tuFillRegs r m v i) :=
+  let step := ueHead P (tuFillRegs r m v);
+  let saved := step seven sp (step eight bp (fun (i : Nat) => flags i));
+  let last := step four doc (step five (read ib50) (step six white saved));
+  step zero white (step one (read ib48) (step two (read ib78) (step three low last)))
+
+theorem ueWords (r m : SpMap) (ret : Nat) (entry : VrEntry r m) (words : CjWords r)
+    (white : Eq Nat (ueReg r m ret zero) vcWhite)
+    (args : TuArgs r m (ueReg r m ret zero) (ueFill r m ret)) : CjWords (ueFill r m ret) :=
+  let a := ueFill r m ret;
+  let entry0 := VrEntry_paint r m entry;
+  let fit := fun (x : Nat) => Lt x swBase;
+  let read := fun (off : Nat) => blWords m (TuEntry_bytes r m entry0) (swAdd (r four) off);
+  let sp := TuArgs_sp r m (ueReg r m ret zero) a args;
+  let bp := TuArgs_bp r m (ueReg r m ret zero) a args;
+  let stack := symm Nat (a seven) (tuSp r) sp fit (vrFit r m entry);
+  let frame := symm Nat (a eight) (tzBase r) bp fit (sgBound (r seven) eight (words seven));
+  let small := le_trans two (succ (r seven)) swBase (le_trans one ibb8 (r seven) decide (VrEntry_room r m entry)) (words seven);
+  let low := le_trans one two swBase decide small;
+  let color := symm Nat (ueReg r m ret zero) vcWhite white fit voWhite;
+  let rest := ueHigh fit r m (fun (i : Nat) => words (add i ib0b));
+  let flags := ueFlags fit (vrRegs r m) (vrMem r m ret) low small rest;
+  ueBank fit r m (ueReg r m ret) low color (words four) read stack frame
+    (ueReturn fit (vrRegs r m) (vrMem r m ret) vcWhite flags)

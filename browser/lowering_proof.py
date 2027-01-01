@@ -8,7 +8,7 @@ are not loader or CPU theorems. The full fill job starts at the prologue,
 executes both clipping axes as needed and reaches the actual outer RET.
 The linked fill job starts one step earlier at the CALL in brPaint.
 Paint executes the real canvas CALL up to the first comparison or the
-white return and fill argument reloads. Its post-fill dispatch either
+white return and full Fill execution. Its post-fill dispatch either
 returns after skipping the list or reaches the first visible draw. The
 linked draw proof continues through its CALL to RET or the brLink site.
 A separate loaded job executes brEq and brCompare on a terminated key.
@@ -44,6 +44,9 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'IntervalProof', 'LiftWidth', 'TagWidth', 'LiftSites', 'LiftBranches', 'LiftPlacement', 'LiftPack',
           'SpanEnd', 'LiftLanding', 'LiftSpan', 'LiftRegs', 'LiftHook', 'LiftKit', 'LiftPush', 'LiftResident', 'LiftTrace', 'LiftCall',
           'LiftPaint', 'LiftUse', 'LiftPositive', 'LiftFull', 'LiftResult', 'LiftEffect', 'LiftOriginal', 'LiftAgreement',
+          'CanvasColor', 'TagBranches', 'LiftMiddle', 'LiftWindow', 'LiftPrefix', 'LiftDistance', 'LiftCaller',
+          'LiftContext', 'LiftLinked', 'LiftPort', 'LiftWhite', 'LiftReady', 'LiftFields', 'LiftWords',
+          'LiftSafe', 'LiftStart', 'LiftBegin', 'LiftFrom',
           'PaintSites', 'PaintPlacement', 'PaintSetup', 'PaintArgs', 'PaintHomes', 'PaintStart', 'PaintReady',
           'PaintReflect', 'PaintInvoke', 'PaintAgreement', 'PaintWalk', 'PaintSeek', 'PaintCount', 'PaintExit',
           'PaintCull', 'PaintNext', 'PaintFrame', 'PaintStop', 'PaintAdvance', 'PaintVisit', 'PaintLoop',
@@ -68,7 +71,7 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'PointerState', 'PointerFrame', 'PointerKeep', 'PointerResume', 'PointerProduct', 'PointerVertical',
           'PointerGuards', 'PointerChoice', 'PointerLoaded', 'PointerResult',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = '128ec1693b39a24ced9a47f6e2627d0088250f8fe4866755c30778bea17e3035'
+PIN = '78b751f44e6dca5e5c99ae79d5477480e26b7e5ecb4c03729e621bdfc17e26f0'
 
 
 # This is the transitive rfOverlay inventory in approved declaration order.
@@ -572,6 +575,14 @@ LIFT_STEPS = ('pcEnter', 'pnRun', 'pmStart', 'pmDeliver', 'pmDuration', 'fvRun',
               'paintFillAgreement')
 
 
+WHITE_SITES = ('wgBoundary', 'wgBranches', 'ueHit', 'ueTarget', 'ueSite', 'ueMiddle', 'ufAssoc', 'ufMiddle',
+               'ufHeadEnd', 'ufLive', 'ufBytes', 'ufDistance', 'ufSigned', 'ufTarget', 'ufCut', 'ufWindow',
+               'ufReturn', 'vcReads', 'ucLinked', 'ufSites', 'ufLoad', 'paintWhiteResident')
+WHITE_START = ('tuCanvas', 'vrEntry', 'vwLink', 'whInit', 'whGuard', 'ueCheck', 'ueRet', 'ueFinish', 'ueWhite',
+               'vrCopies', 'vrResume', 'tuFill', 'ueContinue', 'ueReady', 'ueWords', 'ueField', 'ueFields',
+               'veWhiteBytes', 'ueRGB', 'ueMove', 'ueSafe', 'paintWhiteStart')
+WHITE_END = ('paintFillAgreement', 'ufAt', 'ufClock', 'paintFillFrom')
+
 def _lift(work, source, profile):
     # ucResident derives UcSites for the RAM-decoded endpoints and any
     # gap of the proved width. The complete source and instruction run
@@ -579,6 +590,12 @@ def _lift(work, source, profile):
     rows = _raster_rows(source, profile)
     _projected(work, 'FillPlacementRun', 'LiftResident', rows, LIFT_SITES)
     _projected(work, 'FillCallerRun', 'LiftAgreement', rows, LIFT_STEPS)
+    # One link for the empty Canvas path and Fill. LiftBegin constructs
+    # UfStart at 49 steps. LiftFrom lifts all three Fill outcomes to the
+    # exact earlier history for every such cut, including this one.
+    _projected(work, 'WhitePlacement', 'LiftLinked', rows, WHITE_SITES)
+    _projected(work, 'WhiteStart', 'LiftBegin', rows, WHITE_START)
+    _projected(work, 'WhiteFinish', 'LiftFrom', rows, WHITE_END)
 
 
 def _overlay_image(work, procs):

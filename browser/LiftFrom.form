@@ -1,0 +1,57 @@
+import LiftAgreement
+import LiftStart
+
+# Lift all three returned-RAM observations to an earlier point in this
+# very execution. The history is neither restarted nor re-decoded.
+theorem ufAt (base : Nat) (ip : SpMap) (chain : NList) (r m world : SpMap) (old now : Nat -> SpConfig)
+    (same : forall (i : Nat), Eq SpConfig (old i) (now i)) (run : UdAt base ip chain r m world old) :
+    UdAt base ip chain r m world now :=
+  let link := add base ib21;
+  let stack := cons link chain;
+  let a := ucRegs r;
+  let u := ucMem r m (ip link);
+  let done := UdDone stack r m world;
+  let count := cxW r m;
+  let top := cxY r m;
+  let bottom := cxBottom r m;
+  let t := cjZeroN a u;
+  let s := cjShortN a u;
+  let src := CjSource r m;
+  let paint := fun (n k : Nat) => UdWritten stack r m world (succ n) (succ k);
+  let time := fun (n k : Nat) => cjPaintN a u (succ n) (succ k);
+  fun (Q : Prop) (width : Eq Nat count zero -> src m -> done (now t) -> Q)
+      (height : Lt zero count -> Le bottom top -> src m -> done (now s) -> Q)
+      (fill : forall (n k : Nat), Eq Nat count (succ n) -> Eq Nat bottom (add top (succ k)) ->
+        src (cjGrid r m (succ n) (succ k)) -> paint n k (now (time n k)) -> Q) =>
+    run Q (fun (zeroW : Eq Nat count zero) (skip : src m) (ret : done (old t)) => width zeroW skip (same t done ret))
+      (fun (pos : Lt zero count) (zeroH : Le bottom top) (skip : src m) (ret : done (old s)) =>
+        height pos zeroH skip (same s done ret))
+      (fun (n k : Nat) (cols : Eq Nat count (succ n)) (rows : Eq Nat bottom (add top (succ k)))
+          (draw : src (cjGrid r m (succ n) (succ k))) (ret : paint n k (old (time n k))) =>
+        fill n k cols rows draw (same (time n k) (paint n k) ret))
+
+def ufAfter (step : SpStep) (ticks : Nat) (start : SpConfig) (n : Nat) : SpConfig :=
+  shFinal (spRun step (add (succ n) ticks) start)
+
+theorem ufClock (step : SpStep) (ticks : Nat) (start dest : SpConfig)
+    (at : Eq SpConfig (shFinal (spRun step ticks start)) dest) (n : Nat) :
+    Eq SpConfig (shFinal (spRun step (succ n) dest)) (ufAfter step ticks start n) :=
+  let out := shFinal (spRun step (succ n) dest);
+  let post := Eq SpConfig out;
+  rtJoin step ticks (succ n) start (fun (z : SpConfig) => Eq SpConfig z dest) post at
+    (fun (z : SpConfig) (same : Eq SpConfig z dest) =>
+      symm SpConfig z dest same (BlAfter step post (succ n)) (refl SpConfig out))
+
+# UfStart is supplied by paintWhiteStart at 49 steps. No clipping
+# outcome or callee execution is a premise of this composition rule.
+theorem paintFillFrom (base : Nat) (code : SxCode) (ip : SpMap) (sites : UcSites base code ip)
+    (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (ticks : Nat) (start : SpConfig)
+    (prefix : UfStart (sxMachine code ip blPermit raw blQuiet env) base chain r m world ticks start) :
+    UdAt base ip chain r m world (ufAfter (sxMachine code ip blPermit raw blQuiet env) ticks start) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let dest := blAtSite chain (add base ib20) r m world;
+  let now := ufAfter step ticks start;
+  prefix (UdAt base ip chain r m world now)
+    (fun (same : Eq SpConfig (shFinal (spRun step ticks start)) dest) (safe : UcSafe r m) =>
+      ufAt base ip chain r m world (ucAfter step base chain r m world) now (ufClock step ticks start dest same)
+        (paintFillAgreement base code ip sites raw env chain r m world safe))

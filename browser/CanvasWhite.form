@@ -32,26 +32,34 @@ def vdEnd (chain : NList) (v u world : SpMap) : SpConfig :=
   listRec (fun (l : NList) => SpConfig) (spconfig ib39 nil (spstate v u world) yes no)
     (fun (next : Nat) (tail : NList) (unused : SpConfig) => blAtSite tail next v u world) chain
 
-# Expose exactly sxResume's comparison at the site-57 RET. On failure
-# the fault retains the logical chain and the physical return word.
-theorem vdCheck (next : Nat) (tail : NList) (r u world ip : SpMap) (raw : SpEval) (env : SpEnv)
-    (ok : Bit) (test : Eq Bit (beq (ip next) (srLoad u (swAdd (r eight) eight) eight)) ok) :
-    Eq SpConfig (blHead (cons next tail) ib39 (vdLeave r u) u world ip raw env vcT57)
+# An internal RET compares the word exposed by LEAVE with the absolute
+# continuation. Only the site of a failed comparison moves with Canvas.
+def ueReturnAt (pc : Nat) : Prop :=
+  forall (next : Nat) (tail : NList) (r u world ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (ok : Bit) (test : Eq Bit (beq (ip next) (srLoad u (swAdd (r eight) eight) eight)) ok),
+    Eq SpConfig (blHead (cons next tail) pc (vdLeave r u) u world ip raw env vcT57)
       (pick SpConfig ok (blAtSite tail next (vdPop r u) u world)
-        (spconfig ib39 (cons next tail) (spstate (vdLeave r u) u world) yes yes)) :=
+        (spconfig pc (cons next tail) (spstate (vdLeave r u) u world) yes yes))
+
+theorem ueCheck (pc : Nat) : ueReturnAt pc :=
+  fun (next : Nat) (tail : NList) (r u world ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (ok : Bit) (test : Eq Bit (beq (ip next) (srLoad u (swAdd (r eight) eight) eight)) ok) =>
   let saved := srLoad u (swAdd (r eight) eight) eight;
   let good := spresult (spstate (vdPop r u) u world) ib40 saved no no no;
   let bad := spresult (spstate (vdLeave r u) u world) ib40 zero no yes no;
-  let start := blAtSite (cons next tail) ib39 (vdLeave r u) u world;
+  let start := blAtSite (cons next tail) pc (vdLeave r u) u world;
   let fetch := sxFetch (fun (i : Nat) => vcT57);
   let run := fun (b : Bit) =>
     let eval := fun (c : SpConfig) (tag : MeTag) (bytes : NList) => pick SpResult b good bad;
     shFinal (spRun (spMachine fetch eval blQuiet env) one start);
   let end := fun (b : Bit) => pick SpConfig b (blAtSite tail next (vdPop r u) u world)
-    (spconfig ib39 (cons next tail) (spstate (vdLeave r u) u world) yes yes);
+    (spconfig pc (cons next tail) (spstate (vdLeave r u) u world) yes yes);
   trans SpConfig (run (beq (ip next) saved)) (run ok) (end ok)
     (congr Bit SpConfig run (beq (ip next) saved) ok test)
     (bitInd (fun (b : Bit) => Eq SpConfig (run b) (end b)) (refl SpConfig (end yes)) (refl SpConfig (end no)) ok)
+
+# The standalone Canvas RET is at absolute site 57.
+theorem vdCheck : ueReturnAt ib39 := ueCheck ib39
 
 theorem vdRet (chain : NList) (r u world ip : SpMap) (raw : SpEval) (env : SpEnv) (top : Nat) (m : SpMap)
     (word : Eq Nat (srLoad u (swAdd (r eight) eight) eight) (srLoad m top eight)) (link : VdLink chain ip top m) :

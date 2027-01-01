@@ -65,10 +65,13 @@ class LoweringProofTest(unittest.TestCase):
                 lowering_proof._paint_image(self.proofs, self.procs)
                 lowering_proof._canvas_images(self.proofs, self.procs)
                 lowering_proof._linked(self.proofs, entry, ('paintCalledCanvas',))
-            elif entry in ('LiftAgreement', 'LiftResident'):
+            elif entry in ('LiftAgreement', 'LiftResident', 'LiftLinked', 'LiftBegin', 'LiftFrom'):
                 profile = self.stage_pair(source, pin)
                 lowering_proof._paint_image(self.proofs, self.procs)
-                job = 'FillCallerRun' if entry == 'LiftAgreement' else 'FillPlacementRun'
+                if entry == 'LiftLinked':
+                    lowering_proof._canvas_images(self.proofs, self.procs)
+                job = {'LiftAgreement': 'FillCallerRun', 'LiftResident': 'FillPlacementRun',
+                       'LiftLinked': 'WhitePlacement', 'LiftBegin': 'WhiteStart', 'LiftFrom': 'WhiteFinish'}[entry]
                 rows = lowering_proof._raster_rows(source, profile)
                 lowering_proof._projected(self.proofs, job, entry, rows, ())
             elif entry == 'NameLoaded':
@@ -491,9 +494,39 @@ class LoweringProofTest(unittest.TestCase):
         lowering_proof._fill_gap(self.proofs, self.procs)
         lowering_proof._name_gap(self.proofs, self.procs)
         for entry, pin in (('LiftAgreement', 'LIFT_PIN'), ('LiftResident', 'LIFT_SITES_PIN'),
-                           ('LiftWidth', 'FILL_GAP_PIN'), ('TagWidth', 'NAME_GAP_PIN')):
+                           ('LiftWidth', 'FILL_GAP_PIN'), ('TagWidth', 'NAME_GAP_PIN'),
+                           ('LiftLinked', 'WHITE_SITES_PIN'), ('LiftBegin', 'WHITE_START_PIN'),
+                           ('LiftFrom', 'LIFT_PIN')):
             with self.subTest(entry=entry):
                 self.check_projection(entry, pin)
+
+    def test_white_canvas_origin(self):
+        self.check_changed_term('LiftPrefix', 'ufHeadEnd', 'ubFill) uiBefore',
+                                'ubFill) (succ uiBefore)', entry='LiftLinked')
+
+    def test_white_canvas_ordinal(self):
+        self.check_changed_term('LiftCaller', 'ufCut', 'PtWindow base code ca fi :=',
+                                'PtWindow base code (succ ca) fi :=', entry='LiftLinked')
+
+    def test_white_call_word(self):
+        self.check_changed_term('LiftReady', 'ueReady', 'vrMem r m (ip next);\n  let at :=',
+                                'vrMem r m (ip (succ next));\n  let at :=', entry='LiftBegin')
+
+    def test_white_ret_word(self):
+        self.check_changed_term('LiftWhite', 'ueRet', 'let saved := srLoad u (swAdd (r eight) eight) eight',
+                                'let saved := srLoad u (swAdd (r eight) seven) eight', entry='LiftBegin')
+
+    def test_white_ret_site(self):
+        self.check_changed_term('LiftWhite', 'ueFinish', 'vcT57 end (sites ib39 decide)',
+                                'vcT57 end (sites ib38 decide)', entry='LiftBegin')
+
+    def test_white_color_alias(self):
+        self.check_changed_term('LiftFields', 'ueFields', 'let p := tuDoc r u ib90;',
+                                'let p := srLoad u (swSub (tzBase r) ib50) eight;', entry='LiftBegin')
+
+    def test_white_prefix_clock(self):
+        self.check_changed_term('LiftFrom', 'ufClock', 'spRun step (add (succ n) ticks) start',
+                                'spRun step (add n ticks) start', entry='LiftFrom')
 
     def test_lift_interval_bytes(self):
         # A lone changed RX byte inside either unvisited region cannot be

@@ -1,0 +1,66 @@
+import LiftPort
+import LiftWhite
+import CanvasRun
+
+# Site 25 spills the RAX returned by this Canvas invocation. Its seven
+# steps produce the concrete register and RAM maps consumed at site 32.
+theorem ueContinue (base pos : Nat) (code : SxCode) (caller : PtWindow base code pos ib3a)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (entry : VrEntry r m) (live : TuLive r m (tuMem r m)) (homes : TuHomes r m (tuMem r m))
+    (c : SpConfig) (back : VdWhite (cons (add base ib19) chain) (vrRegs r m) (vrMem r m (ip (add base ib19))) world c) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (UeReady base code (ip (add base ib19)) chain r m world) seven c :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let next := add base ib19;
+  let stack := cons next chain;
+  let g := vrRegs r m;
+  let v := vrMem r m (ip next);
+  let a := ueReg r m (ip next);
+  let u := ueMem r m (ip next);
+  let kept := VdWhite_live stack g v world c back;
+  let white := VdWhite_rax stack g v world c back;
+  let fit := symm Nat (a zero) vcWhite white (fun (n : Nat) => Lt n swBase) voWhite;
+  let resume := vrResume r m (ip next) entry live a u (VdWhite_rbp stack g v world c back)
+    (VdWhite_rsp stack g v world c back) fit kept;
+  let ready := tuFill base code pos ib3a caller ip raw env chain r m (tuMem r m) a u world
+    (tuLayout r m (VrEntry_paint r m entry)) homes resume;
+  let start := blAtSite chain next a u world;
+  let z := shFinal (spRun step seven start);
+  let frame := vwFrame r m (ip next) a u live kept (TuFill_frame base code ib3a chain r m a u world z ready);
+  symm SpConfig c start (VdWhite_state stack g v world c back)
+    (BlAfter step (UeReady base code (ip next) chain r m world) seven)
+    (fun (Q : Prop) (give : TuFill base code ib3a chain r m a u world z ->
+        Eq Nat (a zero) vcWhite -> VwFrame r m (ueRam r m (ip next)) -> Q) => give ready white frame)
+
+# One history: 24 instructions to CALL, CALL itself, 17 instructions
+# through Canvas RET, then the seven instructions up to the Fill CALL.
+theorem ueReady (base pos : Nat) (code : SxCode) (caller : PtWindow base code pos ib3a)
+    (html body eq1 eq2 : Nat) (callee : WhWindow pos code html body eq1 eq2 vcWhite vcStep)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (fit : Lt (ip (add base ib19)) swBase) (entry : VrEntry r m) (empty : Eq Nat (vwCount r m) zero) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (UeReady base code (ip (add base ib19)) chain r m world)
+      ib31 (blAtSite chain base r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let next := add base ib19;
+  let stack := cons next chain;
+  let g := vrRegs r m;
+  let v := vrMem r m (ip next);
+  let at := blAtSite chain (add base ib18) (tuRegs r m) (tuMem r m) world;
+  let dest := blAtSite stack pos g v world;
+  let post := UeReady base code (ip next) chain r m world;
+  let first := tuCanvas base code pos ib3a caller ip raw env chain r m world (VrEntry_paint r m entry);
+  rtJoin step ib18 ib19 (blAtSite chain base r m world) (TuCanvas base code pos chain r m world) post first
+    (fun (c : SpConfig) (cut : TuCanvas base code pos chain r m world c) =>
+      let site := TuCanvas_site base code pos chain r m world c cut;
+      let live := TuCanvas_live base code pos chain r m world c cut;
+      let homes := TuCanvas_homes base code pos chain r m world c cut;
+      let call := blPeek chain code (add base ib18) (tuRegs r m) (tuMem r m) world ip raw env
+        (ptT24 pos) dest site (refl SpConfig dest);
+      let start := vrEntry r m (ip next) entry live;
+      let count := trans Nat (vdCount g v) (vwCount r m) zero (vrCount r m (ip next) entry live) empty;
+      let run := ueWhite pos code html body eq1 eq2 callee ip raw env next chain g v world start
+        (vwLink r m ip next chain fit) count;
+      let tail := rtJoin step ib11 seven dest (VdWhite stack g v world) post run
+        (ueContinue base pos code caller ip raw env chain r m world entry live homes);
+      symm SpConfig c at (TuCanvas_state base code pos chain r m world c cut) (BlAfter step post ib19)
+        (blStep step post ib18 at dest call tail))

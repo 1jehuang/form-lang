@@ -734,6 +734,42 @@ Controls change RX inside each gap, the CALL operand and matching RX,
 interval width, resident base, stack aliasing, original source RAM and
 instruction count. Budget refusal is not counted as a type error.
 
+### A continuous Paint history through the background Fill
+
+For a document with zero nodes the following three mandatory replays
+compose without supplying a register file at either CALL or RET:
+
+1. [paintWhiteResident](LiftLinked.form) decodes Pixel/Fill, Canvas and
+   Paint from the same RAM. The two unvisited sections are exactly the
+   cuts of the checked Fill interval. The prefix before Canvas ends
+   at Pixel entry + 24,819. Positive site widths rule out an earlier
+   coincident start. Both backward CALLs from Paint and the nested
+   Pixel CALL resolve against **one** dispatch and physical IP map.
+2. [paintWhiteStart](LiftBegin.form) executes the first 49 steps,
+   including the real Canvas CALL and RET. The returned white word is
+   spilled at RBP − 80. [ueFields](LiftFields.form) proves that the four
+   geometry and allocation loads survive all these writes. [ueSafe](LiftSafe.form)
+   obtains the Fill preconditions for the exact maps at site 32, including
+   bounded register words and the RGB bound on the returned constant.
+3. [paintFillFrom](LiftFrom.form) takes any [UfStart](LiftStart.form)
+   established this way. It applies the complete site-32 theorem and
+   transfers each of its three final-state claims by the execution
+   concatenation law. At the 49-step cut the final configuration is
+   literally the last state of a run from Paint entry of length
+   **50 plus the corresponding duration from Fill entry**. It is not a
+   separate run from a freshly decoded or postulated state.
+
+The inputs are the resident bounded code, [VrEntry](CanvasCaller.form),
+zero node count and [UeSafe](LiftSafe.form) on the original registers
+and document. They retain the address, stack and allocation exclusions.
+This history ends on return to Paint site 33. The Fill result still
+compares against the **site-32** pre-push map. The separately proved
+prefix frame describes how that map differs from Paint entry RAM.
+Neither the later display loop nor a nonempty Canvas is part of this
+composition. Negative tests challenge the Canvas byte address and
+ordinal, both the stored and reloaded return word, the RET fetch,
+a document field aliased to the color spill and the combined clock.
+
 ### First visible brPaintRun in the loaded display loop
 
 The three Draw jobs continue the hit case above. [drawLoadedEntry](DrawLoaded.form)

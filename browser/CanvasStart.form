@@ -126,15 +126,28 @@ def vdR7 (r m : SpMap) : SpMap := upd (upd (vdStack r) zero (r four)) zero (vdNo
 def vdR10 (r m : SpMap) : SpMap := upd (upd (vdR7 r m) zero (r four)) zero (vdCount r m)
 def vdRegs (r m : SpMap) : SpMap := sxFlags (upd (upd (vdR10 r m) zero (vdCount r m)) one zero)
 
+# The isolated table may have two different external CALL targets. Keep
+# them abstract here, but relocate every local edge with the Canvas base.
+def WhWindow (base : Nat) (code : SxCode) (html body eq1 eq2 rgb stride : Nat) : Prop :=
+  let table := vcBlock html body eq1 eq2 rgb stride (add base ib37) (add base ib25)
+    (add base ib2c) (add base ib3a) (add base ib0a);
+  forall (j : Nat), Lt j ib3d -> Eq SxSite (code (add base j)) (siCode table j)
+
+theorem whIsolated (code : SxCode) (html body eq1 eq2 rgb stride : Nat) (sites : VcTable code html body eq1 eq2 rgb stride) :
+    WhWindow zero code html body eq1 eq2 rgb stride :=
+  fun (j : Nat) (small : Lt j ib3d) => symm Nat (add zero j) j (zero_add j)
+    (fun (pc : Nat) => Eq SxSite (code pc) (siCode (vcTable html body eq1 eq2 rgb stride) j)) (sites j small)
+
 # PUSH, frame allocation and the spill of the incoming Doc, sites 0..3.
-theorem vdEnter (code : SxCode) (html body eq1 eq2 rgb stride : Nat) (sites : VcTable code html body eq1 eq2 rgb stride)
+theorem whEnter (base : Nat) (code : SxCode) (html body eq1 eq2 rgb stride : Nat)
+    (sites : WhWindow base code html body eq1 eq2 rgb stride)
     (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) :
     BlAfter (sxMachine code ip blPermit raw blQuiet env)
-      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib04 (vdStack r) (vdM4 r m) world))
-      four (blAtSite chain ib00 r m world) :=
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain (add base ib04) (vdStack r) (vdM4 r m) world))
+      four (blAtSite chain (add base ib00) r m world) :=
   let step := sxMachine code ip blPermit raw blQuiet env;
-  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
-  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain (add base pc) a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code (add base pc) a u world ip raw env;
   let m1 := vdM1 r m;
   let r1 := upd r seven (vdBase r);
   let r2 := upd r1 eight (vdBase r);
@@ -183,58 +196,86 @@ theorem vdTriple (code : SxCode) (ip : SpMap) (raw : SpEval) (env : SpEnv) (chai
   let e2 := edge p2 r2 (sxOrd so_m dst ib40 c) c3 store (refl SpConfig c3);
   blStep step post two c0 c1 e0 (blStep step post one c1 c2 e1 e2)
 
-theorem vdInit (code : SxCode) (html body eq1 eq2 rgb stride : Nat) (sites : VcTable code html body eq1 eq2 rgb stride)
+theorem whInit (base : Nat) (code : SxCode) (html body eq1 eq2 rgb stride : Nat)
+    (sites : WhWindow base code html body eq1 eq2 rgb stride)
     (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (reads : VdReads r m) :
-    VdRun (sxMachine code ip blPermit raw blQuiet env) ib0a (blAtSite chain ib00 r m world)
-      (blAtSite chain ib0a (vdR10 r m) (vdMem r m) world) :=
+    VdRun (sxMachine code ip blPermit raw blQuiet env) ib0a (blAtSite chain (add base ib00) r m world)
+      (blAtSite chain (add base ib0a) (vdR10 r m) (vdMem r m) world) :=
   let step := sxMachine code ip blPermit raw blQuiet env;
-  let c0 := blAtSite chain ib00 r m world;
-  let c4 := blAtSite chain ib04 (vdStack r) (vdM4 r m) world;
-  let c7 := blAtSite chain ib07 (vdR7 r m) (vdM7 r m) world;
-  let c10 := blAtSite chain ib0a (vdR10 r m) (vdMem r m) world;
-  let e0 := vdEnter code html body eq1 eq2 rgb stride sites ip raw env chain r m world;
-  let e4 := vdTriple code ip raw env chain (vdStack r) (vdM4 r m) world ib04 ib08 zero ib10
+  let c0 := blAtSite chain (add base ib00) r m world;
+  let c4 := blAtSite chain (add base ib04) (vdStack r) (vdM4 r m) world;
+  let c7 := blAtSite chain (add base ib07) (vdR7 r m) (vdM7 r m) world;
+  let c10 := blAtSite chain (add base ib0a) (vdR10 r m) (vdMem r m) world;
+  let e0 := whEnter base code html body eq1 eq2 rgb stride sites ip raw env chain r m world;
+  let e4 := vdTriple code ip raw env chain (vdStack r) (vdM4 r m) world (add base ib04) ib08 zero ib10
     (siBytes vcT4) (siBytes vcT5) (siBytes vcT6) (sites ib04 decide) (sites ib05 decide) (sites ib06 decide)
     (r four) (vdNodes r m) (VdReads_doc4 r m reads) (VdReads_nodes r m reads);
-  let e7 := vdTriple code ip raw env chain (vdR7 r m) (vdM7 r m) world ib07 ib08 ib10 ib18
+  let e7 := vdTriple code ip raw env chain (vdR7 r m) (vdM7 r m) world (add base ib07) ib08 ib10 ib18
     (siBytes vcT7) (siBytes vcT8) (siBytes vcT9) (sites ib07 decide) (sites ib08 decide) (sites ib09 decide)
     (r four) (vdCount r m) (VdReads_doc7 r m reads) (VdReads_count r m reads);
   vdJoin step four six c0 c4 c10 e0 (vdJoin step three three c4 c7 c10 e4 e7)
 
 # Reload the spilled count and set flags with the actual CMP. Its JE at
-# site 13 reaches 55 for zero and falls through to 14 otherwise.
-theorem vdStart (code : SxCode) (html body eq1 eq2 rgb stride : Nat) (sites : VcTable code html body eq1 eq2 rgb stride)
+# local site 13 branches to base + 55 or falls through to base + 14.
+theorem whGuard (base : Nat) (code : SxCode) (html body eq1 eq2 rgb stride : Nat)
+    (sites : WhWindow base code html body eq1 eq2 rgb stride)
     (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VdEntry r m)
     (empty : Bit) (test : Eq Bit (beq (vdCount r m) zero) empty) :
-    VdRun (sxMachine code ip blPermit raw blQuiet env) ib0e (blAtSite chain ib00 r m world)
-      (blAtSite chain (pick Nat empty ib37 ib0e) (vdRegs r m) (vdMem r m) world) :=
+    VdRun (sxMachine code ip blPermit raw blQuiet env) ib0e (blAtSite chain (add base ib00) r m world)
+      (blAtSite chain (pick Nat empty (add base ib37) (add base ib0e)) (vdRegs r m) (vdMem r m) world) :=
   let step := sxMachine code ip blPermit raw blQuiet env;
   let reads := vdReads r m entry;
   let u := vdMem r m;
   let n := vdCount r m;
   let at := fun (pc : Nat) (a : SpMap) => blAtSite chain pc a u world;
-  let edge := fun (pc : Nat) (a : SpMap) => blPeek chain code pc a u world ip raw env;
+  let edge := fun (pc : Nat) (a : SpMap) => blPeek chain code (add base pc) a u world ip raw env;
   let r10 := vdR10 r m;
   let r11 := upd r10 zero n;
   let r12 := upd r11 one zero;
   let r13 := vdRegs r m;
-  let c10 := at ib0a r10;
-  let c11 := at ib0b r11;
-  let c12 := at ib0c r12;
-  let c13 := at ib0d r13;
-  let end := at (pick Nat empty ib37 ib0e) r13;
+  let c10 := at (add base ib0a) r10;
+  let c11 := at (add base ib0b) r11;
+  let c12 := at (add base ib0c) r12;
+  let c13 := at (add base ib0d) r13;
+  let end := at (pick Nat empty (add base ib37) (add base ib0e)) r13;
   let post := fun (c : SpConfig) => Eq SpConfig c end;
   let e10 := edge ib0a r10 vcT10 c11 (sites ib0a decide)
-    (congr Nat SpConfig (fun (x : Nat) => at ib0b (upd r10 zero x)) (vdHome r u ib18) n (VdReads_len r m reads));
+    (congr Nat SpConfig (fun (x : Nat) => at (add base ib0b) (upd r10 zero x)) (vdHome r u ib18) n (VdReads_len r m reads));
   let e11 := edge ib0b r11 vcT11 c12 (sites ib0b decide) (refl SpConfig c12);
   let e12 := edge ib0c r12 vcT12 c13 (sites ib0c decide) (refl SpConfig c13);
   let flag := fun (b : Bit) => beq (pick Nat b one zero) one;
   let taken := trans Bit (flag (beq n zero)) (beq n zero) empty
     (bitInd (fun (b : Bit) => Eq Bit (flag b) b) (refl Bit yes) (refl Bit no) (beq n zero)) test;
-  let e13 := edge ib0d r13 (vcT13 ib37) end (sites ib0d decide)
-    (congr Bit SpConfig (fun (b : Bit) => at (pick Nat b ib37 ib0e) r13) (flag (beq n zero)) empty taken);
-  vdJoin step ib0a four (blAtSite chain ib00 r m world) c10 end
-    (vdInit code html body eq1 eq2 rgb stride sites ip raw env chain r m world reads)
+  let e13 := edge ib0d r13 (vcT13 (add base ib37)) end (sites ib0d decide)
+    (congr Bit SpConfig (fun (b : Bit) => at (pick Nat b (add base ib37) (add base ib0e)) r13)
+      (flag (beq n zero)) empty taken);
+  vdJoin step ib0a four (blAtSite chain (add base ib00) r m world) c10 end
+    (whInit base code html body eq1 eq2 rgb stride sites ip raw env chain r m world reads)
     (blStep step post three c10 c11 e10
       (blStep step post two c11 c12 e11
       (blStep step post one c12 c13 e12 e13)))
+
+# Compatibility for the standalone zero-based image. The instruction
+# proofs above are shared with the resident nonzero-base execution.
+theorem vdEnter (code : SxCode) (html body eq1 eq2 rgb stride : Nat) (sites : VcTable code html body eq1 eq2 rgb stride)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib04 (vdStack r) (vdM4 r m) world))
+      four (blAtSite chain ib00 r m world) :=
+  whEnter zero code html body eq1 eq2 rgb stride (whIsolated code html body eq1 eq2 rgb stride sites)
+    ip raw env chain r m world
+
+theorem vdInit (code : SxCode) (html body eq1 eq2 rgb stride : Nat) (sites : VcTable code html body eq1 eq2 rgb stride)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (reads : VdReads r m) :
+    VdRun (sxMachine code ip blPermit raw blQuiet env) ib0a (blAtSite chain ib00 r m world)
+      (blAtSite chain ib0a (vdR10 r m) (vdMem r m) world) :=
+  whInit zero code html body eq1 eq2 rgb stride (whIsolated code html body eq1 eq2 rgb stride sites)
+    ip raw env chain r m world reads
+
+theorem vdStart (code : SxCode) (html body eq1 eq2 rgb stride : Nat) (sites : VcTable code html body eq1 eq2 rgb stride)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VdEntry r m)
+    (empty : Bit) (test : Eq Bit (beq (vdCount r m) zero) empty) :
+    VdRun (sxMachine code ip blPermit raw blQuiet env) ib0e (blAtSite chain ib00 r m world)
+      (blAtSite chain (pick Nat empty ib37 ib0e) (vdRegs r m) (vdMem r m) world) :=
+  whGuard zero code html body eq1 eq2 rgb stride (whIsolated code html body eq1 eq2 rgb stride sites)
+    ip raw env chain r m world entry empty test
