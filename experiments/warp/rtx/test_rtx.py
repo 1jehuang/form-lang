@@ -13,15 +13,28 @@ from unittest.mock import patch
 from fixtures import expected, inputs, reference, verify
 from link import digest, typed
 from rent import claim, guard, quote
-from report import audit
+from report import audit, chains
 from sequence import chain_inputs, chain_reference
 from window import LIMIT, METHODS, MODES, ROUNDS, WINDOWS, Window
 
 
 class Contracts(unittest.TestCase):
     def test_chain(self):
+        data = Path(__file__).with_name("chain.jsonl").read_bytes()
+        self.assertEqual(
+            digest(data),
+            "089aef5fb51d10fbe33ae4e9d1bb0c5d6b574583724a81591b80e5dfc27184bf",
+        )
+        header, *rows = map(json.loads, data.splitlines())
+        results = chains(header, rows)
+        self.assertEqual(results["joined"]["launches"], 4096)
+        self.assertEqual(results["separate"]["launches"], 65536)
+        for broken in (rows[:-1], rows[::-1], [{**rows[0], "launches": 16}, *rows[1:]]):
+            with self.assertRaises(ValueError):
+                chains(header, broken)
         with tempfile.TemporaryDirectory(dir=os.environ["JCODE_SCRATCH_DIR"]) as path:
             result = chain_reference(reference(Path(path)), chain_inputs())
+        self.assertEqual(result, header["verified"]["chain"])
         self.assertEqual(result["history"][5], {"0": 992, "6": 32})
         self.assertEqual(result["history"][6], {"0": 1024})
         self.assertEqual(result["history"][8], {"0": 992, "11": 32})

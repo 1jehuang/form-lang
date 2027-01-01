@@ -1,5 +1,7 @@
 # Form Warp
 
+For the separate **[multi-tenant Rust compiler on RTX PRO 6000](rtx/README.md)**, see the measured 16-turn GPU histories, Form admission and fault checks, and the comparison of fused versus tiled code generation. The byte-handler experiments below are a different workload.
+
 Can a GPU service many independent, bounded Form actors more cheaply in time or space than a warm CPU runtime? This experiment measures the **same byte transitions** on both. It does not boot an OS on a GPU, accept guest code, or establish a hostile-tenant boundary.
 
 ## Rented hardware: keep state on the GPU

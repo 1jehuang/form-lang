@@ -2,10 +2,11 @@
 
 import argparse
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import median
 
+from chain import ORDER, REPLAYS, STEPS, TURN
 from window import METHODS, MODES, ROUNDS, WINDOWS
 
 
@@ -61,8 +62,61 @@ def stats(w, rows):
     )
 
 
+def chains(header, rows):
+    require(
+        header["driver"]["sm"] == 120 and "RTX PRO 6000" in header["driver"]["name"],
+        "wrong device",
+    )
+    evidence = header["verified"]["chain"]
+    require(len(evidence["history"]) == STEPS, "wrong turn count")
+    totals = Counter()
+    for page in evidence["history"]:
+        require(sum(page.values()) == TURN.slots, "incomplete turn")
+        totals.update(page)
+    require(dict(totals) == evidence["outcomes"], "bad outcome totals")
+    require(
+        sum(row["wall_ns"] for row in rows) < header["worker_ns"] < header["client_ns"],
+        "bad time bounds",
+    )
+    samples = defaultdict(Counter)
+    for i, (method, row) in enumerate(
+        zip(("joined", "separate", *ORDER), rows, strict=True)
+    ):
+        require(
+            row["method"] == method
+            and row["launches"] == (1 if method == "joined" else STEPS),
+            "unexpected arm",
+        )
+        require(row["chains"] == (8 if i < 2 else REPLAYS), "unexpected repeats")
+        require(
+            row["wall_ns"] > 0 and row["thread_ns"] >= 0 and row["process_ns"] >= 0,
+            "bad CPU or wall measurement",
+        )
+        if i >= 2:
+            arm = samples[method]
+            for field in ("wall_ns", "process_ns", "thread_ns", "chains"):
+                arm[field] += row[field]
+            arm["launches"] += row["launches"] * row["chains"]
+    return samples
+
+
+def chain_report(header, rows):
+    samples = chains(header, rows)
+    success = header["verified"]["chain"]["outcomes"]["0"]
+    for method, sample in samples.items():
+        wall = sample["wall_ns"] / 1e9
+        thread, process = sample["thread_ns"] / 1e9, sample["process_ns"] / 1e9
+        count = sample["chains"]
+        print(
+            f"{method}: {count} chains, {sample['launches']} launches, {success * count / wall:,.0f} objects/s, {wall:.6f} wall s, "
+            f"{thread:.3f} launcher s ({thread / wall:.2%} of a core), {process:.3f} process s ({process / wall:.2%})"
+        )
+
+
 def report(path):
     header, *rows = [json.loads(line) for line in path.read_text().splitlines()]
+    if "chain" in header["verified"]:
+        return chain_report(header, rows)
     samples = audit(header, rows)
     print(
         header["driver"],
