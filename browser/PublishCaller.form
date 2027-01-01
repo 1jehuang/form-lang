@@ -171,18 +171,20 @@ theorem clEffect (r m : SpMap) (link p : Nat) (ready : ClReady r m) (outside : C
 # State exactly what a caller may rely on: its logical continuation and
 # world, the success return value, restored stack and frame, extension
 # registers, and the source result at every byte outside the temporary slots.
-def ClPost (tail : NList) (r m world : SpMap) (c : SpConfig) : Prop :=
-  forall (Q : Prop), (forall (a u : SpMap), Eq SpConfig c (blAtSite tail ib1d a u world) ->
+# pos is the ordinal of rfRaster within the loaded image. Relative
+# instruction numbers advance from it, while the link is a byte IP.
+def ClPost (pos : Nat) (tail : NList) (r m world : SpMap) (c : SpConfig) : Prop :=
+  forall (Q : Prop), (forall (a u : SpMap), Eq SpConfig c (blAtSite tail (add pos ib1d) a u world) ->
     Eq Nat (a zero) one -> Eq Nat (a seven) (r seven) -> Eq Nat (a eight) (r eight) ->
     (forall (i : Nat), Eq Nat (a (add i ib0b)) (r (add i ib0b))) ->
     (forall (p : Nat), ClOutside r p -> Eq Nat (u p) (blPublished r m p)) -> Q) -> Q
 
-theorem clPost (tail : NList) (r m world : SpMap) (link : Nat) (ready : ClReady r m) :
-    ClPost tail r m world (blAtSite tail ib1d (blXr34 (clReg r) (clMem r m link))
+theorem clPost (pos : Nat) (tail : NList) (r m world : SpMap) (link : Nat) (ready : ClReady r m) :
+    ClPost pos tail r m world (blAtSite tail (add pos ib1d) (blXr34 (clReg r) (clMem r m link))
       (blXm31 (clReg r) (clMem r m link)) world) :=
   let a := clReg r;
   let u := clMem r m link;
-  let end := blAtSite tail ib1d (blXr34 a u) (blXm31 a u) world;
+  let end := blAtSite tail (add pos ib1d) (blXr34 a u) (blXm31 a u) world;
   let saved := clSaved r m link ready;
   let top := trans Nat (blXr34 a u seven) (swAdd (blBase r) eight) (r seven)
     (blSavedRsp a u saved) (ClReady_pop r m ready);
@@ -195,83 +197,46 @@ theorem clPost (tail : NList) (r m world : SpMap) (link : Nat) (ready : ClReady 
     trans Nat (blXm31 a u p) (blPublished a u p) (blPublished r m p)
       (congr BlOut Nat blByte (blSee p (blXc34 a u world)) (blOut yes no one (blPublished a u p)) source)
       (clEffect r m link p ready outside);
-  fun (Q : Prop) (give : forall (v t : SpMap), Eq SpConfig end (blAtSite tail ib1d v t world) ->
+  fun (Q : Prop) (give : forall (v t : SpMap), Eq SpConfig end (blAtSite tail (add pos ib1d) v t world) ->
       Eq Nat (v zero) one -> Eq Nat (v seven) (r seven) -> Eq Nat (v eight) (r eight) ->
       (forall (i : Nat), Eq Nat (v (add i ib0b)) (r (add i ib0b))) ->
       (forall (p : Nat), ClOutside r p -> Eq Nat (t p) (blPublished r m p)) -> Q) =>
     give (blXr34 a u) (blXm31 a u) (refl SpConfig end) (eq_refl one) top base (blSavedExtra a u) each
 
 # Start at rfRaster's internal CALL, not at a synthetic callee entry.
-theorem clEnter (code : SxCode) (site : Eq SxSite (code ib1c) clCallSite)
+theorem clEnter (pos : Nat) (code : SxCode) (site : Eq SxSite (code (add pos ib1c)) (clCallTo (add pos ib24)))
     (ip : SpMap) (raw : SpEval) (env : SpEnv) (tail : NList) (r m world : SpMap) :
     Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one
-      (blAtSite tail ib1c r m world)))
-      (blAtSite (cons ib1d tail) ib24 (clReg r) (clMem r m (ip ib1d)) world) :=
-  let enter := blAtSite (cons ib1d tail) ib24 (clReg r) (clMem r m (ip ib1d)) world;
-  blPeek tail code ib1c r m world ip raw env clCallSite enter site (refl SpConfig enter)
+      (blAtSite tail (add pos ib1c) r m world)))
+      (blAtSite (cons (add pos ib1d) tail) (add pos ib24) (clReg r) (clMem r m (ip (add pos ib1d))) world) :=
+  let enter := blAtSite (cons (add pos ib1d) tail) (add pos ib24) (clReg r) (clMem r m (ip (add pos ib1d))) world;
+  blPeek tail code (add pos ib1c) r m world ip raw env (clCallTo (add pos ib24)) enter site (refl SpConfig enter)
 
-theorem clSteps (code : SxCode) (site : Eq SxSite (code ib1c) clCallSite) (sites : BlCode code ib24)
-    (ip : SpMap) (fit : Lt (ip ib1d) swBase) (raw : SpEval) (env : SpEnv)
+theorem clSteps (pos : Nat) (code : SxCode) (site : Eq SxSite (code (add pos ib1c)) (clCallTo (add pos ib24))) (sites : BlCode code (add pos ib24))
+    (ip : SpMap) (fit : Lt (ip (add pos ib1d)) swBase) (raw : SpEval) (env : SpEnv)
     (tail : NList) (r m world : SpMap) (ready : ClReady r m) :
-    BlAfter (sxMachine code ip blPermit raw blQuiet env) (ClPost tail r m world) ib23 (blAtSite tail ib1c r m world) :=
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (ClPost pos tail r m world) ib23 (blAtSite tail (add pos ib1c) r m world) :=
   let step := sxMachine code ip blPermit raw blQuiet env;
-  let chain := cons ib1d tail;
-  let link := ip ib1d;
+  let chain := cons (add pos ib1d) tail;
+  let link := ip (add pos ib1d);
   let a := clReg r;
   let u := clMem r m link;
-  let post := ClPost tail r m world;
+  let post := ClPost pos tail r m world;
   let words := blWords u (blByteStore m (ClReady_bytes r m ready) (blBase r) eight link);
-  let ret := blXc33 ib24 chain a u world;
-  let end := blAtSite tail ib1d (blXr34 a u) (blXm31 a u) world;
-  let resume := blBack ib24 ib1d tail code sites ip raw env a u world (clSaved r m link ready)
+  let ret := blXc33 (add pos ib24) chain a u world;
+  let end := blAtSite tail (add pos ib1d) (blXr34 a u) (blXm31 a u) world;
+  let resume := blBack (add pos ib24) (add pos ib1d) tail code sites ip raw env a u world (clSaved r m link ready)
     (brRead m (blBase r) link fit);
-  let done := symm SpConfig (shFinal (spRun step one ret)) end resume post (clPost tail r m world link ready);
-  let body := blPrefix ib24 chain code sites ip raw env a u world
+  let done := symm SpConfig (shFinal (spRun step one ret)) end resume post (clPost pos tail r m world link ready);
+  let body := blPrefix (add pos ib24) chain code sites ip raw env a u world
     (ClReady_frame r m ready) (ClReady_doc r m ready) words (ClReady_stack r m ready)
     (clData r (blXaw r m) (ClReady_width r m ready)) (clData r (blXah r m) (ClReady_height r m ready))
     (clData r (blXap r m) (ClReady_pixels r m ready)) (clData r (blXar r m) (ClReady_reply r m ready))
     (ClReady_dest r m ready) post done;
-  blStep step post ib22 (blAtSite tail ib1c r m world) (blAtSite chain ib24 a u world)
-    (clEnter code site ip raw env tail r m world) body
+  blStep step post ib22 (blAtSite tail (add pos ib1c) r m world) (blAtSite chain (add pos ib24) a u world)
+    (clEnter pos code site ip raw env tail r m world) body
 
 theorem clLinkFits (b x : Nat) (fits : Lt (add b ib8c) swBase) (ip : Eq Nat x (add b ib79)) :
     Lt x swBase :=
   symm Nat x (add b ib79) ip (fun (n : Nat) => Lt n swBase)
     (le_trans (add b ib7a) (add b ib8d) swBase (add_le_add_l ib7a ib8d b decide) fits)
-
-# 70 instructions in one decoded image. Execute 35 of them, arriving at
-# the instruction immediately after the CALL with the original outer stack.
-def clExit (b : Nat) (raw : SpEval) (env : SpEnv) (tail : NList) (r m world : SpMap) : SpConfig :=
-  shFinal (spRun (blMachine b (bmRead ib46 m b) raw env) ib23 (blAtSite tail ib1c r m world))
-
-theorem publishCalled (b : Nat) (raw : SpEval) (env : SpEnv) (tail : NList) (r m world : SpMap)
-    (loaded : GbAt b clText m) (fits : Lt (add b ib8c) swBase) (ready : ClReady r m) :
-    ClPost tail r m world (clExit b raw env tail r m world) :=
-  let l := clLoaded m b;
-  let ip := siIp b l;
-  clSteps (siCode l) (clLoadedCall m b loaded fits) (clLoadedSites m b loaded)
-    ip (clLinkFits b (ip ib1d) fits (clLoadedReturnIp m b loaded)) (siRaw raw) env tail r m world ready
-
-theorem clKept (tail : NList) (r m world : SpMap) (c : SpConfig) (result : ClPost tail r m world c) (p : Nat)
-    (outside : forall (i : Nat), Lt i four -> ClOutside r (add p i))
-    (pointer : WideApart Av avLit (avOp swAdd) pxLt (av (blXaf r m)) (av p))
-    (count : FDisjoint Av avLit (avOp swAdd) pxLt (av (blXab r m)) (av p)) :
-    Eq Nat (srLoad (gdRam c) p four) (srLoad m p four) :=
-  let P := fun (d : SpConfig) => Eq Nat (srLoad (gdRam d) p four) (srLoad m p four);
-  result (P c) (fun (a u : SpMap) (end : Eq SpConfig c (blAtSite tail ib1d a u world))
-      (ok : Eq Nat (a zero) one) (top : Eq Nat (a seven) (r seven)) (base : Eq Nat (a eight) (r eight))
-      (extra : forall (i : Nat), Eq Nat (a (add i ib0b)) (r (add i ib0b)))
-      (bytes : forall (q : Nat), ClOutside r q -> Eq Nat (u q) (blPublished r m q)) =>
-    symm SpConfig c (blAtSite tail ib1d a u world) end P
-      (trans Nat (pxRead p u) (pxRead p (blPublished r m)) (pxRead p m)
-        (bdLocal u (blPublished r m) p four (fun (i : Nat) (h : Lt i four) => bytes (add p i) (outside i h)))
-        (blKeep r m p pointer count)))
-
-theorem publishCalledPixel (b : Nat) (raw : SpEval) (env : SpEnv) (tail : NList) (r m world : SpMap)
-    (loaded : GbAt b clText m) (fits : Lt (add b ib8c) swBase) (ready : ClReady r m) (p : Nat)
-    (outside : forall (i : Nat), Lt i four -> ClOutside r (add p i))
-    (pointer : WideApart Av avLit (avOp swAdd) pxLt (av (blXaf r m)) (av p))
-    (count : FDisjoint Av avLit (avOp swAdd) pxLt (av (blXab r m)) (av p)) :
-    Eq Nat (srLoad (gdRam (clExit b raw env tail r m world)) p four) (srLoad m p four) :=
-  clKept tail r m world (clExit b raw env tail r m world)
-    (publishCalled b raw env tail r m world loaded fits ready) p outside pointer count

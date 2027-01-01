@@ -1,0 +1,63 @@
+import OverlayMemory
+import OverlayTail
+
+# Just the two rfRaster argument homes in addition to the preexisting
+# publication input contract. No assumptions about the callee's output.
+structure OtHomes (r m : SpMap) : Prop where
+  frame : ClField (rsArgs r m) (swSub (r eight) eight);
+  doc : ClField (rsArgs r m) (swSub (r eight) ib10)
+
+def OtMove (r m v : SpMap) (link : Nat) : Prop :=
+  let u := odOut r m link;
+  OmMove (rsArgs r m) m (rsArgs v u) u
+
+theorem otMove (r m v : SpMap) (link : Nat) (ready : RtReady r m) (homes : OtHomes r m)
+    (top : Eq Nat (v seven) (r seven)) (base : Eq Nat (v eight) (r eight)) : OtMove r m v link :=
+  let u := odOut r m link;
+  let q := rsArgs r m;
+  let read := omField r m link;
+  let home := fun (i : Nat) (safe : ClField q (swSub (r eight) i)) =>
+    let word := fun (p : Nat) => srLoad u (swSub p i) eight;
+    trans Nat (word (v eight)) (word (r eight)) (srLoad m (swSub (r eight) i) eight)
+      (congr Nat Nat word (v eight) (r eight) base) (read (swSub (r eight) i) safe);
+  omMove q m (rsArgs v u) u top base (home eight (OtHomes_frame r m homes)) (home ib10 (OtHomes_doc r m homes))
+    (read (blXar q m) (ClReady_reply q m (RtReady_call r m ready)))
+
+theorem otFinish (chain : NList) (r m world v u : SpMap)
+    (base : Eq Nat (v eight) (r eight)) (extra : OdExtra v r)
+    (kept : Eq Nat (srLoad u (r eight) eight) (srLoad m (r eight) eight))
+    (same : forall (t : SpMap), RtEffect v u t -> RtEffect r m t)
+    (c : SpConfig) (run : RtPost ib24 chain v u world c) : RtPost ib24 chain r m world c :=
+  let load := fun (p : Nat) => srLoad u p eight;
+  let old := srLoad m (r eight) eight;
+  let saved := trans Nat (load (v eight)) (load (r eight)) old (congr Nat Nat load (v eight) (r eight) base)
+    kept;
+  let leave := fun (p : Nat) => swAdd (swAdd p eight) eight;
+  fun (Q : Prop) (give : forall (a t : SpMap), Eq SpConfig c (rtEnd ib24 chain a t world) -> Eq Nat (a zero) one ->
+      Eq Nat (a seven) (leave (r eight)) -> Eq Nat (a eight) old -> OdExtra a r -> RtEffect r m t -> Q) =>
+    run Q (fun (a t : SpMap) (end : Eq SpConfig c (rtEnd ib24 chain a t world)) (ok : Eq Nat (a zero) one)
+        (sp : Eq Nat (a seven) (leave (v eight))) (fp : Eq Nat (a eight) (load (v eight))) (keys : OdExtra a v)
+        (effect : RtEffect v u t) =>
+      give a t end ok (base (fun (p : Nat) => Eq Nat (a seven) (leave p)) sp)
+        (trans Nat (a eight) (load (v eight)) old fp saved)
+        (fun (i : Nat) => let k := add i ib0b; trans Nat (a k) (v k) (r k) (keys i) (extra i))
+        (same t effect))
+
+theorem otNext (code : SxCode) (sites : OpTailCode code) (ip : SpMap) (fit : Lt (ip ib41) swBase)
+    (raw : SpEval) (env : SpEnv) (chain : NList) (r m world v : SpMap) (link : Nat)
+    (ready : RtReady r m) (homes : OtHomes r m) (outer : RtOuter ip r m chain)
+    (top : Eq Nat (v seven) (r seven)) (base : Eq Nat (v eight) (r eight)) (extra : OdExtra v r) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (RtPost ib24 chain r m world)
+      ib29 (blAtSite chain ib3e v (odOut r m link) world) :=
+  let u := odOut r m link;
+  let q := rsArgs r m;
+  let call := RtReady_call r m ready;
+  let moved := otMove r m v link ready homes top base;
+  let bytes := omBytes r m link (ClReady_bytes q m call);
+  let prepared := omReady r m v u moved bytes ready;
+  let linkOk := omOuter ip r m v u moved (omSaved r m link (reTop r)) base chain outer;
+  let post := otRun code sites ip fit raw env chain v u world prepared linkOk;
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let end := shFinal (spRun step ib29 (blAtSite chain ib3e v u world));
+  let agree := omEffect r m v u moved (fun (p : Nat) => omPublished r m link p call);
+  otFinish chain r m world v u base extra (omSaved r m link (r eight) (RtReady_saved r m ready)) agree end post

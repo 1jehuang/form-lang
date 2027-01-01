@@ -1,0 +1,133 @@
+import RasterSaved
+
+# The success RET either terminates (empty logical stack) or checks the
+# saved address and resumes at the head of the original outer continuation.
+def rtEnd (pos : Nat) (chain : NList) (v u world : SpMap) : SpConfig :=
+  listRec (fun (l : NList) => SpConfig) (spconfig (add pos ib20) nil (spstate v u world) yes no)
+    (fun (next : Nat) (tail : NList) (unused : SpConfig) => blAtSite tail next v u world) chain
+
+def RtOuter (ip : SpMap) (r m : SpMap) : NList -> Prop :=
+  listRec (fun (l : NList) => Prop) Truth
+    (fun (next : Nat) (tail : NList) (unused : Prop) =>
+      forall (Q : Prop), (RsSafe r m (reTop r) -> BlApart (reTop r) (reSlot r) ->
+        Eq Nat (srLoad m (reTop r) eight) (ip next) -> Q) -> Q)
+
+# All premises refer to the two argument homes and physical geometry at
+# site 26. The only added private write after the CALL is the result spill.
+structure RtReady (r m : SpMap) : Prop where
+  call : ClReady (rsArgs r m) m;
+  saved : RsSafe r m (r eight);
+  spill : BlApart (r eight) (reSlot r)
+
+def RtOutside (r m : SpMap) (p : Nat) : Prop :=
+  And (ClOutside (rsArgs r m) p) (SrOutside p (reSlot r) eight)
+
+def RtEffect (r m out : SpMap) : Prop :=
+  PxEffect (rsArgs r m four) (rsArgs r m three) m out (RtOutside r m)
+
+def RtPost (pos : Nat) (chain : NList) (r m world : SpMap) (c : SpConfig) : Prop :=
+  forall (Q : Prop), (forall (v u : SpMap), Eq SpConfig c (rtEnd pos chain v u world) ->
+    Eq Nat (v zero) one -> Eq Nat (v seven) (swAdd (reTop r) eight) ->
+    Eq Nat (v eight) (srLoad m (r eight) eight) ->
+    (forall (i : Nat), Eq Nat (v (add i ib0b)) (r (add i ib0b))) -> RtEffect r m u -> Q) -> Q
+
+# This relation is obtained by eliminating ClPost, not an input on the
+# state after rfPublish. The spill and saved-word addresses still refer to r.
+def RtBytes (r m u : SpMap) : Prop :=
+  forall (p : Nat), ClOutside (rsArgs r m) p -> Eq Nat (u p) (blPublished (rsArgs r m) m p)
+
+theorem rtBytes (r m a u : SpMap) (base : Eq Nat (a eight) (r eight)) (each : RtBytes r m u) :
+    RtEffect r m (reMem a u) :=
+  fun (p : Nat) (apart : RtOutside r m p) =>
+    let at := fun (x : Nat) => SrOutside p (swSub x ib18) eight;
+    let clear := @and_left (ClOutside (rsArgs r m) p) (at (r eight)) apart;
+    let miss := @and_right (ClOutside (rsArgs r m) p) (at (r eight)) apart;
+    trans Nat (reMem a u p) (u p) (blPublished (rsArgs r m) m p)
+      (reOutside a u p (symm Nat (a eight) (r eight) base at miss)) (each p clear)
+
+theorem rtFinish (pos : Nat) (chain : NList) (r m world a u : SpMap) (ready : RtReady r m)
+    (base : Eq Nat (a eight) (r eight))
+    (extra : forall (i : Nat), Eq Nat (a (add i ib0b)) (r (add i ib0b))) (each : RtBytes r m u) :
+    RtPost pos chain r m world (rtEnd pos chain (reReg a u) (reMem a u) world) :=
+  let rsp := fun (x : Nat) => swAdd (swAdd x eight) eight;
+  let top := congr Nat Nat rsp (a eight) (r eight) base;
+  let load := fun (x : Nat) => srLoad u x eight;
+  let saved := trans Nat (load (a eight)) (load (r eight)) (srLoad m (r eight) eight)
+    (congr Nat Nat load (a eight) (r eight) base) (rsSafeLoad r m u (r eight) (RtReady_saved r m ready) each);
+  let end := rtEnd pos chain (reReg a u) (reMem a u) world;
+  fun (Q : Prop) (give : forall (v t : SpMap), Eq SpConfig end (rtEnd pos chain v t world) ->
+      Eq Nat (v zero) one -> Eq Nat (v seven) (swAdd (reTop r) eight) ->
+      Eq Nat (v eight) (srLoad m (r eight) eight) ->
+      (forall (i : Nat), Eq Nat (v (add i ib0b)) (r (add i ib0b))) -> RtEffect r m t -> Q) =>
+    give (reReg a u) (reMem a u) (refl SpConfig end) (reRax a u) top saved extra (rtBytes r m a u base each)
+
+# Step the actual spill/reload, LEAVE and RET from the state produced by
+# ClPost. Save-slot separation suffices, including for the physical link.
+theorem rtReturn (pos : Nat) (code : SxCode) (s29 : Eq SxSite (code (add pos ib1d)) rsT29) (s30 : Eq SxSite (code (add pos ib1e)) rsT30)
+    (s31 : Eq SxSite (code (add pos ib1f)) rsT31) (s32 : Eq SxSite (code (add pos ib20)) rsT32)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world a u : SpMap) (ready : RtReady r m)
+    (ok : Eq Nat (a zero) one) (base : Eq Nat (a eight) (r eight)) (each : RtBytes r m u) :
+    forall (chain : NList), RtOuter ip r m chain ->
+      BlAfter (sxMachine code ip blPermit raw blQuiet env)
+        (fun (c : SpConfig) => Eq SpConfig c (rtEnd pos chain (reReg a u) (reMem a u) world))
+        four (blAtSite chain (add pos ib1d) a u world) :=
+  let P := fun (chain : NList) => BlAfter (sxMachine code ip blPermit raw blQuiet env)
+    (fun (c : SpConfig) => Eq SpConfig c (rtEnd pos chain (reReg a u) (reMem a u) world))
+    four (blAtSite chain (add pos ib1d) a u world);
+  let slot := fun (x : Nat) => swSub x ib18;
+  let safe := fun (x : Nat) => BlApart x (slot x);
+  let saved := symm Nat (a eight) (r eight) base safe (RtReady_spill r m ready);
+  let ret := fun (x : Nat) => swAdd x eight;
+  let clear := fun (x : Nat) => BlApart (ret x) (slot x);
+  let goal := fun (l : NList) => RtOuter ip r m l -> P l;
+  siListInd goal
+    (fun (h : Truth) => reSteps pos code s29 s30 s31 s32 ip raw env a u world ok saved)
+    (fun (next : Nat) (tail : NList) (ih : goal tail) (h : RtOuter ip r m (cons next tail)) =>
+      h (P (cons next tail)) (fun (protect : RsSafe r m (reTop r)) (apart : clear (r eight))
+          (link : Eq Nat (srLoad m (reTop r) eight) (ip next)) =>
+        let same := rsSafeLoad r m u (reTop r) protect each;
+        let valid := trans Nat (srLoad u (reTop r) eight) (srLoad m (reTop r) eight) (ip next) same link;
+        let address := fun (x : Nat) => Eq Nat (srLoad u (ret x) eight) (ip next);
+        reResume pos code s29 s30 s31 s32 ip raw env next tail a u world ok saved
+          (symm Nat (a eight) (r eight) base clear apart) (symm Nat (a eight) (r eight) base address valid)))
+
+# Eliminate the live return state exactly once. In particular, the byte
+# effect and both restored registers belong to the same four-step suffix.
+theorem rtSuffix (pos : Nat) (code : SxCode) (s29 : Eq SxSite (code (add pos ib1d)) rsT29) (s30 : Eq SxSite (code (add pos ib1e)) rsT30)
+    (s31 : Eq SxSite (code (add pos ib1f)) rsT31) (s32 : Eq SxSite (code (add pos ib20)) rsT32)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (ready : RtReady r m) (outer : RtOuter ip r m chain)
+    (c : SpConfig) (call : ClPost pos chain (rsArgs r m) m world c) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (RtPost pos chain r m world) four c :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let post := RtPost pos chain r m world;
+  let after := BlAfter step post four;
+  call (after c) (fun (a u : SpMap) (eq : Eq SpConfig c (blAtSite chain (add pos ib1d) a u world))
+      (ok : Eq Nat (a zero) one) (top : Eq Nat (a seven) (r seven)) (base : Eq Nat (a eight) (r eight))
+      (extra : forall (i : Nat), Eq Nat (a (add i ib0b)) (r (add i ib0b))) (each : RtBytes r m u) =>
+    let start := blAtSite chain (add pos ib1d) a u world;
+    let end := rtEnd pos chain (reReg a u) (reMem a u) world;
+    let back := rtReturn pos code s29 s30 s31 s32 ip raw env r m world a u ready ok base each chain outer;
+    symm SpConfig c start eq after (symm SpConfig (shFinal (spRun step four start)) end back post
+      (rtFinish pos chain r m world a u ready base extra each)))
+
+# Observe the RAM from the real final configuration even when the
+# logical stack was empty. No extensional equality of SpMap is needed.
+theorem rtAt (pos : Nat) (v u world : SpMap) (p : Nat) : forall (chain : NList),
+    Eq Nat (gdRam (rtEnd pos chain v u world) p) (u p) :=
+  siListInd (fun (chain : NList) => Eq Nat (gdRam (rtEnd pos chain v u world) p) (u p))
+    (eq_refl (u p)) (fun (next : Nat) (tail : NList)
+      (ih : Eq Nat (gdRam (rtEnd pos tail v u world) p) (u p)) => eq_refl (u p))
+
+theorem rtEffect (pos : Nat) (chain : NList) (r m world : SpMap) (c : SpConfig) (run : RtPost pos chain r m world c) :
+    RtEffect r m (gdRam c) :=
+  let q := rsArgs r m;
+  let post := fun (d : SpConfig) => RtEffect r m (gdRam d);
+  run (post c) (fun (v u : SpMap) (end : Eq SpConfig c (rtEnd pos chain v u world))
+      (ok : Eq Nat (v zero) one) (top : Eq Nat (v seven) (swAdd (reTop r) eight))
+      (base : Eq Nat (v eight) (srLoad m (r eight) eight))
+      (extra : forall (i : Nat), Eq Nat (v (add i ib0b)) (r (add i ib0b))) (out : RtEffect r m u) =>
+    symm SpConfig c (rtEnd pos chain v u world) end post
+      (fun (p : Nat) (outside : RtOutside r m p) =>
+        trans Nat (gdRam (rtEnd pos chain v u world) p) (u p) (blPublished q m p)
+          (rtAt pos v u world p chain) (out p outside)))

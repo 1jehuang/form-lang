@@ -1,0 +1,149 @@
+import RasterReturn
+import OverlayRun
+
+# The idle overlay writes a prefix of the upcoming rfPublish private
+# stack area. All four field reads and saved words already miss this area.
+theorem omOutside (r m : SpMap) (p : Nat) (safe : ClOutside (rsArgs r m) p) : OdOutside r p :=
+  let a := SrOutside p (ocBase r) eight;
+  let b := BlOutside (clReg (rsArgs r m)) p;
+  fun (Q : Prop) (give : a -> (forall (i : Nat), Le i ib28 -> SrOutside p (odSlot r i) eight) -> Q) =>
+    give (@and_left a b safe) (fun (i : Nat) (hi : Le i ib28) =>
+      @and_right a b safe i (le_trans i ib28 ib38 hi decide))
+
+theorem omLoad (r m : SpMap) (link a : Nat) (safe : forall (i : Nat), Lt i eight -> ClOutside (rsArgs r m) (add a i)) :
+    Eq Nat (srLoad (odOut r m link) a eight) (srLoad m a eight) :=
+  bdLocal (odOut r m link) m a eight (fun (i : Nat) (hi : Lt i eight) =>
+    odOutside r m link (add a i) (omOutside r m (add a i) (safe i hi)))
+
+theorem omField (r m : SpMap) (link a : Nat) (field : ClField (rsArgs r m) a) :
+    Eq Nat (srLoad (odOut r m link) a eight) (srLoad m a eight) :=
+  let q := rsArgs r m;
+  let call := @and_left (BlApart a (blBase q)) (BlData (clReg q) a) field;
+  let data := clData q a field;
+  omLoad r m link a (fun (i : Nat) (hi : Lt i eight) =>
+    @and_intro (SrOutside (add a i) (blBase q) eight) (BlOutside (clReg q) (add a i)) (call i hi)
+      (fun (j : Nat) (small : Le j ib38) => data j small i hi))
+
+theorem omBytes (r m : SpMap) (link : Nat) (bytes : BlBytes m) : BlBytes (odOut r m link) :=
+  let t := ocReg r;
+  let u := ocMem r m link;
+  let slot := odSlot r;
+  let a := blByteStore m bytes (ocBase r) eight link;
+  let z := blByteStore u a (odBase r) eight (r eight);
+  let f := blByteStore (ooPushed t u) z (slot ib08) eight (r four);
+  let x := blByteStore (ooFrameHome t u) f (slot ib10) eight (r three);
+  let y := blByteStore (ooAnchorHome t u) x (slot ib18) eight (r two);
+  let h := blByteStore (ooExtentHome t u) y (slot ib20) eight (r one);
+  blByteStore (odMem r m link) h (slot ib28) eight zero
+
+# Transport just the four register projections observed by the call
+# contract, and the live reply-derived count address. No equality of
+# register maps, nor any byte bound for an intermediate state, is assumed.
+def omArgs (sp fp f d : Nat) : SpMap :=
+  upd (upd (upd (upd (fun (i : Nat) => zero) seven sp) eight fp) four f) three d
+def omView (r : SpMap) : SpMap :=
+  omArgs (r seven) (r eight) (r four) (r three)
+def omCount (r m : SpMap) : Nat := blXab r m
+
+def OmMove (r m v u : SpMap) : Prop := forall (P : SpMap -> Nat -> Prop),
+  P (omView r) (omCount r m) -> P (omView v) (omCount v u)
+
+theorem omMove (r m v u : SpMap) (stack : Eq Nat (v seven) (r seven)) (base : Eq Nat (v eight) (r eight))
+    (frame : Eq Nat (v four) (r four)) (doc : Eq Nat (v three) (r three))
+    (reply : Eq Nat (blXreply r u) (blXreply r m)) : OmMove r m v u :=
+  let f := r four;
+  let d := r three;
+  let g := v four;
+  let e := v three;
+  let a := omCount r m;
+  let b := omCount v u;
+  let addr := fun (x : Nat) => swAdd (srLoad u (swAdd x eight) eight) ib1c;
+  let same := trans Nat b (addr f) a (congr Nat Nat addr g f frame)
+    (congr Nat Nat (fun (x : Nat) => swAdd x ib1c) (blXreply r u) (blXreply r m) reply);
+  fun (P : SpMap -> Nat -> Prop) (h : P (omView r) a) =>
+    let Q := fun (s p x y : Nat) => P (omArgs s p x y) a;
+    let top := symm Nat (v seven) (r seven) stack (fun (i : Nat) => Q i (r eight) f d) h;
+    let fp := symm Nat (v eight) (r eight) base (fun (i : Nat) => Q (v seven) i f d) top;
+    let arg := symm Nat g f frame (fun (i : Nat) => Q (v seven) (v eight) i d) fp;
+    symm Nat b a same (P (omView v)) (symm Nat e d doc (Q (v seven) (v eight) g) arg)
+
+theorem omCall (a m b u : SpMap) (move : OmMove a m b u) (bytes : BlBytes u) (ready : ClReady a m) :
+    ClReady b u :=
+  ClReady_mk b u bytes
+    (move (fun (q : SpMap) (x : Nat) => Lt (q four) swBase) (ClReady_frame a m ready))
+    (move (fun (q : SpMap) (x : Nat) => Lt (q three) swBase) (ClReady_doc a m ready))
+    (move (fun (q : SpMap) (x : Nat) => Eq Nat (swAdd (blBase q) eight) (q seven)) (ClReady_pop a m ready))
+    (move (fun (q : SpMap) (x : Nat) => BlFrame (clReg q)) (ClReady_stack a m ready))
+    (move (fun (q : SpMap) (x : Nat) => BlReturn (clReg q)) (ClReady_dest a m ready))
+    (move (fun (q : SpMap) (x : Nat) => BlProtected (clReg q) x) (ClReady_saved a m ready))
+    (move (fun (q : SpMap) (x : Nat) => ClField q (blXaw q m)) (ClReady_width a m ready))
+    (move (fun (q : SpMap) (x : Nat) => ClField q (blXah q m)) (ClReady_height a m ready))
+    (move (fun (q : SpMap) (x : Nat) => ClField q (blXap q m)) (ClReady_pixels a m ready))
+    (move (fun (q : SpMap) (x : Nat) => ClField q (blXar q m)) (ClReady_reply a m ready))
+
+def OmSafe (loc : SpMap -> Nat) (q : SpMap) (x : Nat) : Prop := forall (P : Prop),
+  ((forall (i : Nat), Lt i eight -> ClOutside q (add (loc q) i)) ->
+   BlApart (loc q) (swAdd (q four) ib48) -> BlNarrow (loc q) x -> P) -> P
+
+theorem omReady (r m v u : SpMap) (move : OmMove (rsArgs r m) m (rsArgs v u) u) (bytes : BlBytes u) (ready : RtReady r m) : RtReady v u :=
+  RtReady_mk v u (omCall (rsArgs r m) m (rsArgs v u) u move bytes (RtReady_call r m ready))
+    (move (OmSafe (fun (q : SpMap) => q eight)) (RtReady_saved r m ready))
+    (move (fun (q : SpMap) (x : Nat) => BlApart (q eight) (reSlot q)) (RtReady_spill r m ready))
+
+theorem omSaved (r m : SpMap) (link a : Nat) (safe : RsSafe r m a) :
+    Eq Nat (srLoad (odOut r m link) a eight) (srLoad m a eight) :=
+  let q := rsArgs r m;
+  safe (Eq Nat (srLoad (odOut r m link) a eight) (srLoad m a eight))
+    (fun (clear : forall (i : Nat), Lt i eight -> ClOutside q (add a i))
+      (ptr : BlApart a (blXaf q m)) (count : BlNarrow a (blXab q m)) => omLoad r m link a clear)
+
+theorem omOuter (ip r m v u : SpMap) (move : OmMove (rsArgs r m) m (rsArgs v u) u)
+    (keep : RsSafe r m (reTop r) -> Eq Nat (srLoad u (reTop r) eight) (srLoad m (reTop r) eight))
+    (base : Eq Nat (v eight) (r eight)) : forall (chain : NList), RtOuter ip r m chain -> RtOuter ip v u chain :=
+  let P := fun (l : NList) => RtOuter ip r m l -> RtOuter ip v u l;
+  siListInd P (fun (h : Truth) => h)
+    (fun (next : Nat) (tail : NList) (ih : P tail) (h : RtOuter ip r m (cons next tail)) =>
+      h (RtOuter ip v u (cons next tail))
+        (fun (safe : RsSafe r m (reTop r)) (apart : BlApart (reTop r) (reSlot r))
+            (valid : Eq Nat (srLoad m (reTop r) eight) (ip next)) =>
+          let addr := fun (a : Nat) => Eq Nat (srLoad u (swAdd a eight) eight) (ip next);
+          let ok := trans Nat (srLoad u (reTop r) eight) (srLoad m (reTop r) eight) (ip next)
+            (keep safe) valid;
+          fun (Q : Prop) (give : RsSafe v u (reTop v) -> BlApart (reTop v) (reSlot v) -> addr (v eight) -> Q) =>
+            give (move (OmSafe reTop) safe) (move (fun (q : SpMap) (x : Nat) => BlApart (reTop q) (reSlot q)) apart)
+              (symm Nat (v eight) (r eight) base addr ok)))
+
+# Neither public destination has to miss the other. Preserve the four
+# reads and compare the two physical stores in their program order.
+theorem omPublished (r m : SpMap) (link p : Nat) (ready : ClReady (rsArgs r m) m)
+    (away : ClOutside (rsArgs r m) p) :
+    Eq Nat (blPublished (rsArgs r m) (odOut r m link) p) (blPublished (rsArgs r m) m p) :=
+  let u := odOut r m link;
+  let q := rsArgs r m;
+  let slot := blXaf q m;
+  let same := odOutside r m link p (omOutside r m p away);
+  let data := fun (s : SpMap) (v : Nat) => srStore s slot eight v;
+  let read := omField r m link;
+  let ptr := read (blXap q m) (ClReady_pixels q m ready);
+  let left := data u (blXpixels q u);
+  let right := data m (blXpixels q m);
+  let first := ptr (fun (v : Nat) => Eq Nat (left p) (data m v p)) (blPoint u m p slot (blXpixels q u) same eight);
+  let rec := fun (a w h : Nat) => srStore right (swAdd a ib1c) four (swMul (swMul w h) four) p;
+  let result := blPublished q u p;
+  let last := blPoint left right p (blXab q u) (blXcount q u) first four;
+  let loc := read (blXar q m) (ClReady_reply q m ready)
+    (fun (a : Nat) => Eq Nat result (rec a (blXwidth q u) (blXheight q u))) last;
+  let wide := read (blXaw q m) (ClReady_width q m ready)
+    (fun (w : Nat) => Eq Nat result (rec (blXreply q m) w (blXheight q u))) loc;
+  read (blXah q m) (ClReady_height q m ready)
+    (fun (h : Nat) => Eq Nat result (rec (blXreply q m) (blXwidth q m) h)) wide
+
+theorem omEffect (r m v u : SpMap) (move : OmMove (rsArgs r m) m (rsArgs v u) u)
+    (same : forall (p : Nat), ClOutside (rsArgs r m) p ->
+      Eq Nat (blPublished (rsArgs r m) u p) (blPublished (rsArgs r m) m p)) (out : SpMap) : RtEffect v u out -> RtEffect r m out :=
+  let a := rsArgs r m;
+  let P := fun (q : SpMap) (x : Nat) => PxEffect (q four) (q three) u out
+    (fun (p : Nat) => And (ClOutside q p) (SrOutside p (reSlot q) eight)) -> RtEffect r m out;
+  move P (fun (effect : PxEffect (a four) (a three) u out (RtOutside r m)) (p : Nat) (away : RtOutside r m p) =>
+    trans Nat (out p) (blPublished a u p) (blPublished a m p) (effect p away)
+      (same p (@and_left (ClOutside a p) (SrOutside p (reSlot r) eight) away)))

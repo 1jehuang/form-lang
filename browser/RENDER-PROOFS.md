@@ -374,6 +374,30 @@ and exclude interrupts. Source slicing and quotation are trusted. Neither
 the real loader or CPU, the C adapter, general procedure lowering nor file
 integrity after checking is established here.
 
+### From the idle overlay CALL through the caller's RET
+
+The fourth replay reuses all three quotations. `otSame` equates the two
+copies of the assembled raster and publication bodies **before** address
+resolution. The 106-site image alone supplies fetches, targets and return
+IPs. `opTailSites` checks the forward CALL at ordinal 64 targets 72 and
+`opTailReturn` derives the pushed byte address `b + 138 + 121`. The same
+publication and epilogue proofs now take a raster base ordinal, zero for
+the original pair and 36 for this triple.
+
+`rasterIdleTail` proves one 63- or 67-instruction history, starting at
+raster site 25 with the idle conditions above. The stack, byte and
+publication hypotheses are **all at site 25**. The two argument homes
+must also miss the publication stack area. `omOutside` proves that this
+area already contains every idle overlay write. `omReady` and `omOuter`
+transport the input contract and the physical return link through the
+actual seven stores. Neither a post-overlay state nor its readiness is
+assumed. `omPublished` transports the live width, height, pixels and reply
+reads, allowing the public writes to overlap. The resulting `RtPost` and
+`otDeliver` give the restored registers, continuation and returned bytes
+relative to the **pre-overlay** RAM with the same private-byte exception.
+The overlay source job remains separately required. This history still
+does not execute `brPaint` or the preceding argument preparation.
+
 ### The loaded rectangle, from the return of brPixel
 
 The same build must pass a separate semantic job. It copies the complete `brPixel` and `brFill` procedures from

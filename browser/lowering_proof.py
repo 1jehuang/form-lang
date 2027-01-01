@@ -19,8 +19,8 @@ require = machine.require
 # closure itself, not from a second copy of the ABI or memory transition.
 SHARED = ('Types', 'FrameTypes', 'RenderModel', 'SurfaceModel', 'PixelMemory', 'PublishSpec')
 RAM = ('PixelRam', 'ByteRam')
-PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout', 'PublishCaller',
-          'RasterSites', 'RasterPrepare', 'RasterEpilogue', 'RasterSaved', 'RasterTail',
+PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout', 'PublishCaller', 'PublishCalled',
+          'RasterSites', 'RasterPrepare', 'RasterEpilogue', 'RasterSaved', 'RasterReturn', 'RasterTail',
           'RasterEntry', 'RasterGuard', 'RasterFailure', 'RasterArguments', 'RasterSuccess',
           'FillSites', 'FillPlacement', 'FillStep', 'FillSource', 'FillRun', 'FillChannels',
           'FillLoaded', 'FillLine', 'FillNext', 'FillGrid', 'FillReflect', 'FillObserve',
@@ -28,8 +28,9 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'FillGeometry', 'FillScaleSites', 'FillScale', 'FillContinue', 'FillSurface', 'FillResume', 'FillNull',
           'OverlayImage', 'OverlayCall', 'OverlaySites', 'OverlayPlacement', 'OverlayEntry', 'OverlayFind',
           'OverlayFrame', 'StackWords', 'OverlayRun', 'OverlaySource', 'OverlayResult',
+          'OverlayTailSites', 'OverlayTail', 'OverlayMemory', 'OverlayContinue', 'OverlayPublish',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = 'e361652de6722112331f6a3b22229ff85cc22e1b6438a03555193e1fe64166d9'
+PIN = '3cd88f3d87f6b866e540b8d51973ba204cdf009832a85021a5d597a5b0044653'
 
 
 # This is the transitive rfOverlay inventory in approved declaration order.
@@ -240,11 +241,24 @@ def _overlay(work, source, profile, procs):
             [claim for _, _, claims in parts for claim in claims])
     claims = (*image, 'op_bytes_rfOverlay_0', 'op_bytes_rfRaster_0', 'op_bytes_rfPublish_0', 'opReads', 'opLoad',
               'ocRaw', 'ocReturnIp', 'ocSigned', 'ocTarget', 'ocLoadedCall', 'ocLoadedReturnIp', 'ocEnter',
-              'ovPointerEncoding', 'ovResultEncoding', 'ovFindTarget', 'ovDoneTarget', 'ovPack', 'ovLoadedCode', 'ooHomes', 'ooSaved', 'ooEffect',
-              'ooRunLeft', 'ooRunRight', 'ofRet', 'ofFind', 'ofReject', 'odEmpty', 'odLink', 'odOutside',
+              'ovPointerEncoding', 'ovResultEncoding', 'ovFindTarget', 'ovDoneTarget', 'ovPack', 'ovLoadedCode',
+              'ooHomes', 'ooSaved', 'ooEffect', 'ooRunLeft', 'ooRunRight', 'ofRet', 'ofFind', 'ofReject', 'odEmpty', 'odLink', 'odOutside',
               'odReady', 'odResult', 'odFind', 'sgPop', 'sgLower', 'sgBound', 'sgApart', 'sgAbove',
               'ojFrame', 'ojJoin', 'ojRun', 'ojCalled', 'ojRam', 'osIdle', 'overlayIdle')
     _replay(work, 'IdleOverlay', 'OverlayResult', rows, claims)
+
+
+def _idle_tail(work, source, profile):
+    # Reuse the actual RF, CallPair and OverlayPair modules just checked.
+    # In this job only the 106-site image drives the machine. The other
+    # two quotations are used for equalities of code before relocation.
+    rows = _slice(source, profile, 'Display', [('rfPublish', ())])
+    claims = ('verifiedRF', 'verifiedCallPair', 'verifiedOverlayPair', 'blDone', 'blEffect', 'blPrefix',
+              'clSteps', 'rtSuffix', 'rtEffect', 'ocLoadedCall', 'ovLoadedCode', 'ojCalled',
+              'otRasterFields', 'otSame', 'opTailSites', 'opTailReturn', 'otRun', 'omOutside', 'omField',
+              'omBytes', 'omMove', 'omCall', 'omReady', 'omSaved', 'omOuter', 'omPublished', 'omEffect',
+              'otMove', 'otFinish', 'otNext', 'rasterIdleTail', 'otDeliver')
+    _replay(work, 'IdleTail', 'OverlayPublish', rows, claims)
 
 
 def check(work, source, pin, procs):
@@ -254,3 +268,4 @@ def check(work, source, pin, procs):
     _publication(work, source, profile, procs)
     _rectangle(work, source, profile, procs)
     _overlay(work, source, profile, procs)
+    _idle_tail(work, source, profile)

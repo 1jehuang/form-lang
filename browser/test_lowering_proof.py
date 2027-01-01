@@ -58,7 +58,10 @@ class LoweringProofTest(unittest.TestCase):
         pin = self.repin(source, (source / 'Profile.form').read_bytes())
         with patch.object(lowering_proof, 'PIN', digest.hexdigest()), \
                 self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
-            if module.startswith('Overlay'):
+            if module == 'OverlayPublish':
+                profile, _ = self.stage_tail(source, pin, self.procs)
+                lowering_proof._idle_tail(self.proofs, source, profile)
+            elif module.startswith('Overlay'):
                 self.check_overlay(source, pin, self.procs)
             elif module.startswith('Fill'):
                 self.check_rectangle(source, pin, self.procs)
@@ -119,6 +122,25 @@ class LoweringProofTest(unittest.TestCase):
     def check_overlay(self, source, pin, procs):
         profile = lowering_proof._stage(self.proofs, source, pin)
         lowering_proof._overlay(self.proofs, source, profile, procs)
+
+    def stage_tail(self, source, pin, procs):
+        profile = lowering_proof._stage(self.proofs, source, pin)
+        publish, = (p for p in procs if p.name == 'rfPublish')
+        lowering_proof._layout(self.proofs, publish)
+        lowering_proof._pair(self.proofs, procs)
+        return profile, lowering_proof._overlay_image(self.proofs, procs)
+
+    def test_overlay_tail_image(self):
+        # The 70-site pair is correct. In the triple alone jump past PUSH.
+        profile, _ = self.stage_tail(self.source, self.pin, self.procs)
+        wrong = self.changed_operand('rfRaster', 28, 0x13, 0x14)
+        machine.verify(lowering_proof._overlay_image(self.proofs, wrong))
+        with self.assertRaisesRegex(ValueError, 'declaration otRasterFields failed type checking'):
+            lowering_proof._idle_tail(self.proofs, self.source, profile)
+
+    def test_overlay_tail_ram(self):
+        self.check_changed_term('OverlayPublish', 'otDeliver',
+                                'post (gdRam end) (RtOutside r m)', 'post m (RtOutside r m)')
 
     def test_overlay_loaded_operands(self):
         # Jump past PUSH, skip the find guard, use the wrong pointer
