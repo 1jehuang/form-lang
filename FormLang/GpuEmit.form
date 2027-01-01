@@ -1,0 +1,102 @@
+import GpuPhases
+import GpuTokens
+
+# OpenCL C 3.0, one uint per lane. Spell a register as v0..vf and a
+# literal as an unsigned hexadecimal constant with exactly eight digits.
+def gcW : GpuWidth -> GpuWriter := gpuWidthRec (fun (w : GpuWidth) => GpuWriter)
+  gcW1 gcW2 gcW4 gcW8 gcW16 gcW32 gcW64 gcW128 gcW256
+def gcDigit : GpuHex -> Nat := gpuHexRec (fun (d : GpuHex) => Nat)
+  gc48 gc49 gc50 gc51 gc52 gc53 gc54 gc55 gc56 gc57 gc97 gc98 gc99 gc100 gc101 gc102
+def gcR (r : GpuReg) (t : GpuText) : GpuText :=
+  gcReg (gcPut (gpuRegRec (fun (x : GpuReg) => Nat)
+    gc48 gc49 gc50 gc51 gc52 gc53 gc54 gc55 gc56 gc57 gc97 gc98 gc99 gc100 gc101 gc102 r) t)
+def gcTile : GpuTile -> GpuWriter := gpuTileRec (fun (x : GpuTile) => GpuWriter) gcA gcB
+def gcU32 (a b c d e f g h : GpuHex) (t : GpuText) : GpuText :=
+  gcHex (gc8 (gcDigit a) (gcDigit b) (gcDigit c) (gcDigit d)
+    (gcDigit e) (gcDigit f) (gcDigit g) (gcDigit h) (gcUnsigned t))
+
+# Shift counts use the low five bits. No signed shift or oversized count.
+def gcBinary (op : GpuBinary) (x y : GpuReg) (t : GpuText) : GpuText :=
+  let simple := fun (sep : GpuWriter) => sep (gcR y t);
+  let shift := fun (sep : GpuWriter) => sep (gcR y (gcMask t));
+  gcR x (gpuBinRec (fun (b : GpuBinary) => GpuText) (simple gcPlus) (simple gcMinus) (simple gcTimes)
+    (simple gcAnd) (simple gcOr) (simple gcXor) (shift gcLeft) (shift gcRight) (simple gcSame) (simple gcLess) op)
+def gcSelect (p x y : GpuReg) (t : GpuText) : GpuText := gcR p (gcChoose (gcR x (gcElse (gcR y t))))
+def gcReduce (team : GpuTeam) (op : GpuReduction) (x : GpuReg) (t : GpuText) : GpuText :=
+  gpuTeamRec (fun (g : GpuTeam) => GpuWriter) gcWork gcSub team
+    (gpuReductionRec (fun (r : GpuReduction) => GpuWriter) gcSum gcMin gcMax op (gcR x (gcRightParen t)))
+def gcSubMove (x i : GpuReg) (t : GpuText) : GpuText := gcSubShuffle (gcR x (gcComma (gcR i (gcSubWrap t))))
+
+# Binding, initialization need and scope are functions of the same cell.
+def gcAddress : GpuCell -> GpuWriter := gpuCellRec (fun (s : GpuCell) => GpuWriter) gcLocal gcDevice
+def gcScope : GpuCell -> GpuWriter := gpuCellRec (fun (s : GpuCell) => GpuWriter) gcGroupScope gcDeviceScope
+def gcIsLocal : GpuCell -> Bit := gpuCellRec (fun (s : GpuCell) => Bit) yes no
+def gcRead : GpuReadOrder -> GpuWriter := gpuReadRec (fun (o : GpuReadOrder) => GpuWriter) gcRelaxed gcAcquire
+def gcWrite : GpuWriteOrder -> GpuWriter := gpuWriteRec (fun (o : GpuWriteOrder) => GpuWriter) gcRelaxed gcRelease
+def gcOrder : GpuOrder -> GpuWriter := gpuOrderRec (fun (o : GpuOrder) => GpuWriter)
+  gcRelaxed gcAcquire gcRelease gcAcqRel
+def gcAtomicLoad (s : GpuCell) (o : GpuReadOrder) (t : GpuText) : GpuText :=
+  gcLoad (gcAddress s (gcRead o (gcScope s t)))
+def gcAtomicStore (s : GpuCell) (o : GpuWriteOrder) (x : GpuReg) (t : GpuText) : GpuText :=
+  gcStore (gcAddress s (gcR x (gcComma (gcWrite o (gcScope s (gcEnd t))))))
+def gcRmw (op : GpuWriter) (s : GpuCell) (o : GpuOrder) (x : GpuReg) (t : GpuText) : GpuText :=
+  op (gcAddress s (gcR x (gcComma (gcOrder o (gcScope s t)))))
+# Strong CAS, relaxed failure. The comma operators sequence initialization,
+# the atomic, and the read of the observed old value in private storage.
+def gcCompare (s : GpuCell) (o : GpuOrder) (x y : GpuReg) (t : GpuText) : GpuText :=
+  let orders := gcOrder o (gcComma (gcRelaxed (gcScope s (gcExpectedEnd t))));
+  gcExpected (gcR x (gcCAS (gcAddress s (gcExpectedPtr (gcR y (gcComma orders))))))
+
+# Keep the local atomic prologue out of kernels that do not use it. Each
+# expression returns one demand bit and its writer, in a single fold.
+def GcValue : Type := Prod Bit GpuWriter
+def gcValue : Bit -> GpuWriter -> GcValue := pair Bit GpuWriter
+def gcPlain : GpuWriter -> GcValue := gcValue no
+def gcAtomic (s : GpuCell) : GpuWriter -> GcValue := gcValue (gcIsLocal s)
+def gcLower : GpuExpr -> GcValue := gpuExprRec (fun (e : GpuExpr) => GcValue)
+  (gcPlain gcLane) (gcPlain gcWidth) (gcPlain gcGroup) (gcPlain gcGroups) (gcPlain gcGlobal)
+  (gcPlain gcSubLane) (gcPlain gcSubWidth) (gcPlain gcSubGroup) (gcPlain gcSubGroups) (gcPlain gcInput)
+  (fun (a b c d e f g h : GpuHex) => gcPlain (gcU32 a b c d e f g h))
+  (fun (op : GpuBinary) (x y : GpuReg) => gcPlain (gcBinary op x y))
+  (fun (p x y : GpuReg) => gcPlain (gcSelect p x y))
+  (fun (g : GpuTeam) (op : GpuReduction) (x : GpuReg) => gcPlain (gcReduce g op x))
+  (fun (x i : GpuReg) => gcPlain (gcSubMove x i))
+  (fun (s : GpuCell) (o : GpuReadOrder) => gcAtomic s (gcAtomicLoad s o))
+  (fun (s : GpuCell) (o : GpuOrder) (x : GpuReg) => gcAtomic s (gcRmw gcFetchAdd s o x))
+  (fun (s : GpuCell) (o : GpuOrder) (x : GpuReg) => gcAtomic s (gcRmw gcExchange s o x))
+  (fun (s : GpuCell) (o : GpuOrder) (x y : GpuReg) => gcAtomic s (gcCompare s o x y))
+def gcUse (e : GpuExpr) : Bit := fst Bit GpuWriter (gcLower e)
+def gcExpr (e : GpuExpr) : GpuWriter := snd Bit GpuWriter (gcLower e)
+
+def gcAssign (d : GpuReg) (e : GpuExpr) (t : GpuText) : GpuText :=
+  gcIndent (gcR d (gcEqual (gcExpr e (gcEnd t))))
+def gcWriteTile (b : GpuTile) (x : GpuReg) (t : GpuText) : GpuText :=
+  gcIndent (gcTile b (gcBankPut (gcR x (gcEnd t))))
+def gcReadTile (d : GpuReg) (b : GpuTile) (i : GpuReg) (t : GpuText) : GpuText :=
+  gcIndent (gcR d (gcEqual (gcTile b (gcBankGet (gcR i (gcWrap (gcEnd t)))))))
+# Publish the whole workgroup, read a bounded source, then retire every
+# reader before a subsequent shuffle can reuse the same scratch.
+def gcMove (d x i : GpuReg) (t : GpuText) : GpuText :=
+  let load := gcIndent (gcR d (gcSwapGet (gcR i (gcWrap (gcEnd (gcFence t))))));
+  gcSwapPut (gcR x (gcEnd (gcFence load)))
+def gcFinish (d : GpuReg) : GpuText := gcOutput (gcR d (gcEnd (gcClose gcEmpty)))
+
+def GcBlock : Type := Prod Bit GpuText
+def gcBlock : Bit -> GpuText -> GcBlock := pair Bit GpuText
+def gcNeeds : GcBlock -> Bit := fst Bit GpuText
+def gcText : GcBlock -> GpuText := snd Bit GpuText
+def gcBefore (u : Bit) (line : GpuWriter) (k : GcBlock) : GcBlock :=
+  gcBlock (orB u (gcNeeds k)) (line (gcText k))
+def gcEmit : GpuCode -> GcBlock := gpuCodeRec (fun (k : GpuCode) => GcBlock)
+  (fun (d : GpuReg) => gcBlock no (gcFinish d))
+  (fun (d : GpuReg) (e : GpuExpr) (k : GpuCode) => gcBefore (gcUse e) (gcAssign d e))
+  (fun (s : GpuCell) (o : GpuWriteOrder) (x : GpuReg) (k : GpuCode) => gcBefore (gcIsLocal s) (gcAtomicStore s o x))
+  (fun (b : GpuTile) (x : GpuReg) (k : GpuCode) => gcBefore no (gcWriteTile b x))
+  (fun (d : GpuReg) (b : GpuTile) (i : GpuReg) (k : GpuCode) => gcBefore no (gcReadTile d b i))
+  (fun (k : GpuCode) => gcBefore no gcFence)
+  (fun (d x i : GpuReg) (k : GpuCode) => gcBefore no (gcMove d x i))
+def gcFrame (w : GpuWidth) (use : Bit) (t : GpuText) : GpuText :=
+  let body := pick GpuText use (gcInitialize (gcFence t)) t;
+  gcHeader (gcW w (gcEntry (gcIds (gcTiles (gcPrivate body)))))
+def gpuSource (k : GpuKernel) : GpuText :=
+  let b := gcEmit (gpuBody k); gcFrame (gpuSize k) (gcNeeds b) (gcText b)

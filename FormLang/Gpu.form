@@ -1,0 +1,62 @@
+import GpuEmit
+
+# Byte grammar for a successful build. A derivation starts at the single
+# output store and prepends exactly one production per source instruction.
+# u records the need for one local atomic initializer, not an assumption
+# that the ABI has already initialized workgroup memory.
+def GpuRows : Type := Bit -> GpuText -> Prop
+def GpuPrefix (r : GpuRows) (demand : Bit) (line : GpuWriter) (u : Bit) (t : GpuText) : Prop :=
+  forall (P : GpuRows), (forall (v : Bit) (q : GpuText), r v q -> P (orB demand v) (line q)) -> P u t
+def GpuEncoding : GpuCode -> GpuRows := gpuCodeRec (fun (k : GpuCode) => GpuRows)
+  (fun (d : GpuReg) (u : Bit) (t : GpuText) =>
+    And (Same u no) (Eq GpuText t (gcOutput (gcR d (gcEnd (gcClose gcEmpty))))))
+  (fun (d : GpuReg) (e : GpuExpr) (k : GpuCode) (r : GpuRows) =>
+    GpuPrefix r (gcUse e) (fun (t : GpuText) => gcIndent (gcR d (gcEqual (gcExpr e (gcEnd t))))))
+  (fun (s : GpuCell) (o : GpuWriteOrder) (x : GpuReg) (k : GpuCode) (r : GpuRows) =>
+    GpuPrefix r (gcIsLocal s) (fun (t : GpuText) =>
+      gcStore (gcAddress s (gcR x (gcComma (gcWrite o (gcScope s (gcEnd t))))))))
+  (fun (b : GpuTile) (x : GpuReg) (k : GpuCode) (r : GpuRows) =>
+    GpuPrefix r no (fun (t : GpuText) => gcIndent (gcTile b (gcBankPut (gcR x (gcEnd t))))))
+  (fun (d : GpuReg) (b : GpuTile) (i : GpuReg) (k : GpuCode) (r : GpuRows) =>
+    GpuPrefix r no (fun (t : GpuText) =>
+      gcIndent (gcR d (gcEqual (gcTile b (gcBankGet (gcR i (gcWrap (gcEnd t)))))))))
+  (fun (k : GpuCode) (r : GpuRows) => GpuPrefix r no gcFence)
+  (fun (d x i : GpuReg) (k : GpuCode) (r : GpuRows) =>
+    GpuPrefix r no (fun (t : GpuText) => gcSwapPut (gcR x (gcEnd (gcFence
+      (gcIndent (gcR d (gcSwapGet (gcR i (gcWrap (gcEnd (gcFence t))))))))))))
+
+def GpuEmitted (k : GpuCode) : Prop := GpuEncoding k (gcNeeds (gcEmit k)) (gcText (gcEmit k))
+theorem gpu_prepend (k : GpuCode) (ih : GpuEmitted k) (b : Bit) (line : GpuWriter) :
+    GpuPrefix (GpuEncoding k) b line (gcNeeds (gcBefore b line (gcEmit k))) (gcText (gcBefore b line (gcEmit k))) :=
+  fun (P : GpuRows) (step : forall (v : Bit) (q : GpuText), GpuEncoding k v q -> P (orB b v) (line q)) =>
+    step (gcNeeds (gcEmit k)) (gcText (gcEmit k)) ih
+
+theorem gpu_emission : forall (k : GpuCode), GpuEmitted k := gpuCodeInd GpuEmitted
+  (fun (d : GpuReg) => @and_intro (Same no no) (Eq GpuText (gcFinish d) (gcFinish d))
+    (fun (P : Bit -> Prop) (p : P no) => p) (eq_refl (gcFinish d)))
+  (fun (d : GpuReg) (e : GpuExpr) (k : GpuCode) (ih : GpuEmitted k) => gpu_prepend k ih (gcUse e) (gcAssign d e))
+  (fun (s : GpuCell) (o : GpuWriteOrder) (x : GpuReg) (k : GpuCode) (ih : GpuEmitted k) =>
+    gpu_prepend k ih (gcIsLocal s) (gcAtomicStore s o x))
+  (fun (b : GpuTile) (x : GpuReg) (k : GpuCode) (ih : GpuEmitted k) => gpu_prepend k ih no (gcWriteTile b x))
+  (fun (d : GpuReg) (b : GpuTile) (i : GpuReg) (k : GpuCode) (ih : GpuEmitted k) =>
+    gpu_prepend k ih no (gcReadTile d b i))
+  (fun (k : GpuCode) (ih : GpuEmitted k) => gpu_prepend k ih no gcFence)
+  (fun (d x i : GpuReg) (k : GpuCode) (ih : GpuEmitted k) => gpu_prepend k ih no (gcMove d x i))
+
+# The host instantiates these three declarations with the actual kernel,
+# its witness and the checked byte ABI. No execution on the host, no data
+# file, and no programmer-supplied byte function in the target interface.
+def GpuResult : Type := Option GpuText
+def gpuCompile (k : GpuKernel) (xs : GpuText) : GpuResult := some GpuText (gpuSource k)
+def GpuFramed (k : GpuKernel) (ys : GpuResult) : Prop := forall (P : GpuResult -> Prop),
+  (forall (u : Bit) (t : GpuText), GpuEncoding (gpuBody k) u t ->
+    P (some GpuText (gcHeader (gcW (gpuSize k) (gcEntry (gcIds (gcTiles (gcPrivate
+      (pick GpuText u (gcInitialize (gcFence t)) t))))))))) -> P ys
+def GpuSpec (k : GpuKernel) (xs : GpuText) (ys : GpuResult) : Prop :=
+  And (GpuOrdered (gpuBody k) gpuStart) (GpuFramed k ys)
+theorem gpu_sound (k : GpuKernel) (safe : GpuSafe k) (xs : GpuText) : GpuSpec k xs (gpuCompile k xs) :=
+  @and_intro (GpuOrdered (gpuBody k) gpuStart) (GpuFramed k (gpuCompile k xs))
+    (gpu_admission (gpuBody k) gpuStart safe)
+    (fun (P : GpuResult -> Prop) (frame : forall (u : Bit) (t : GpuText), GpuEncoding (gpuBody k) u t ->
+      P (some GpuText (gcFrame (gpuSize k) u t))) =>
+        frame (gcNeeds (gcEmit (gpuBody k))) (gcText (gcEmit (gpuBody k))) (gpu_emission (gpuBody k)))
