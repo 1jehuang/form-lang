@@ -50,7 +50,7 @@ and preservation. This is not a concurrency guarantee.
 
 ## Reset a range of words
 
-Run `./form --check FormLang/KernelReset.form`. The last theorem in
+Run `./form --check --kind rows FormLang/KernelReset.form`. The last theorem in
 [the program](../FormLang/KernelReset.form) is about `imageWords @image`,
 the nine Form ISA instructions from **this build**. It does more than
 check that their operands match a table.

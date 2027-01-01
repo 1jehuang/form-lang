@@ -162,8 +162,9 @@ def exercise(work, pkg):
             warm = _commands(path, 'mkdir docs', 'write docs/note.txt ' + token,
                              'write unit.form registers x result', 'append unit.form result = x + x',
                              'append unit.form theorem doubled : out1 = in0 + in0 by affine',
-                             'write ../marker invalid', 'sync', 'exit', new=True)
+                             'check unit.form', 'write ../marker invalid', 'sync', 'exit', new=True)
             first = cow_media.inspect(disk.read_bytes())
+            require('Form check failed.' in warm, 'ordinary check accepted an affine-only program')
             require('Use help or a relative project path.' in warm and 'Only exit publishes' in warm
                     and 'Saved Btrfs generation' in warm, 'missing save or path rejection')
             edit = _commands(path, 'cat docs/note.txt', 'append docs/note.txt ' + literal,
@@ -174,9 +175,9 @@ def exercise(work, pkg):
                     token + '\n' + note in edit, 'missing cold read and append')
             _crash(path, state.generation)
             require(disk.read_bytes() == saved, 'aborted session changed the project')
-            cold = _commands(path, 'ls docs', 'cat docs/note.txt', 'check unit.form', 'exit')
+            cold = _commands(path, 'ls docs', 'cat docs/note.txt', 'check-rows unit.form', 'exit')
             require('note.txt\n' + note in cold and 'checked doubled by affine' in cold and
-                    'Unchanged' in cold, 'wrong reopened text or proof')
+                    'Form check failed.' not in cold and 'Unchanged' in cold, 'wrong reopened text or proof')
         session._session(path, check=True)
         require(disk.read_bytes() == saved and list(path.iterdir()) == [disk], 'readback changed storage')
         digest = sha256(note.encode('ascii')).hexdigest().encode('ascii')

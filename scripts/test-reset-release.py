@@ -40,7 +40,7 @@ theorem resetSnapshot : ResetComponent (rsBytes @image) := resetComponent
 theorem resetEmittedExecution : ResetComponent resetEmitted := resetSnapshot
 theorem resetEmittedImage : REq RBytes resetEmitted (rsBytes @image) := rRefl RBytes resetEmitted
 """)
-    result = form("--check", path)
+    result = form("--check", "--kind", "rows", path)
     log = result.stdout
     if reject:
         line = next(i for i, text in enumerate(path.read_text().splitlines(), 1)
@@ -61,7 +61,7 @@ def main():
             shutil.copyfile(module, directory / module.name)
         source = directory / "KernelReset.form"
         output = directory / "reset.bin"
-        build = form("--kind", "form", source, output)
+        build = form("--kind", "rows", source, output)
         if build.returncode or "checked reset_contract by term" not in build.stdout.splitlines():
             raise RuntimeError(build.stdout[-800:])
         kernel = source.read_text()

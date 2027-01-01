@@ -26,7 +26,7 @@ scripts/kernel/build.sh form-kernel
 k=.lake/serverless/form-kernel
 "$k" -- /usr/bin/echo 'Hello from Form Kernel'
 printf 'input\n' | "$k" --stdin -- /usr/bin/cat
-"$k" --tcg --file /form ./form --tree /examples "$PWD/examples" -- /form --check /examples/image.form
+"$k" --tcg --file /form ./form --tree /examples "$PWD/examples" -- /form --check --kind rows /examples/image.form
 ```
 
 The last command checks all four declarations in `image.form` inside the
@@ -782,7 +782,7 @@ compiler and GNU cpio; the launcher does not run cpio or a host shell:
   image=$(mktemp)
   trap 'rm -f -- "$image"' EXIT
   printf '%s\0' form examples/image.form | cpio --null -o -H newc >"$image"
-  .lake/serverless/form-kernel --initramfs "$image" -- /form --check /examples/image.form
+  .lake/serverless/form-kernel --initramfs "$image" -- /form --check --kind rows /examples/image.form
 )
 ```
 

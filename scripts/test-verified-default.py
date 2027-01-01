@@ -26,11 +26,18 @@ def exercise(compiler, work):
         data = output.read_bytes() if output.is_file() else None
         good_output = data not in (None, b'', PRIOR) if writes and expected == 'ok' else data == PRIOR
         good_status = result.returncode == 0 if expected == 'ok' else result.returncode > 0
-        if not good_output or not good_status or (expected == 'missing' and OPT.encode() not in result.stderr):
+        diagnostic = {'missing': OPT.encode(), 'whole': b'missing implementation proof for whole program'}.get(expected, b'')
+        if not good_output or not good_status or diagnostic not in result.stderr:
             failures.append(f'{label}: {args} expected {expected}, got {result.returncode}, '
                             f'output correct={good_output}, stderr={result.stderr[-300:]!r}')
 
-    def case(label, text, mode=(), expected='missing', opt='ok'):
+    elf = ('--kind', 'elf')
+    rows = ('--kind', 'rows')
+    form = ('--kind', 'form')
+    check = ('--check',)
+    component = (*check, *rows)
+
+    def case(label, text, mode=elf, expected='missing', opt='ok'):
         source.write_text(text)
         writes = '--check' not in mode
         paths = ['A.form', 'artifact'] if writes else ['A.form']
@@ -42,21 +49,29 @@ def exercise(compiler, work):
     proof = 'theorem sum : out2 = in0 + in1 by affine\n'
     logic = 'theorem keep : P -> P by logic intro; exact 1\n'
     definition = 'def ident (P : Prop) (h : P) : P := h\n'
-    check = ('--check',)
     case('library', definition + logic, check, 'ok')
+    # A transport, an affine result, or both used to authorize these
+    # programs. Neither checking nor producing an image permits a downgrade.
     for name in ('double', 'mixed', 'image'):
         text = (EXAMPLES / f'{name}.form').read_text()
         case(name, text, expected='ok')
-        case(name, text, check, 'ok')
+        case(name, text, component, 'ok')
+        case(name, text, rows, 'ok')
+        for mode in ((), form, check):
+            case(name, text, mode, 'whole', 'whole')
     case('simd', (EXAMPLES / 'simd.form').read_text())
     for program in (raw, registers):
-        for mode in ((), ('--kind', 'elf'), ('--kind', 'form'), ('--kind', 'serialized'),
-                     ('--object', 'leaf')):
+        for mode in (elf, rows, ('--kind', 'serialized'), ('--object', 'leaf')):
             case(program.split()[0], program, mode)
         case('no declarations', program, check, 'reject', 'reject')
         case('linked', program + proof, expected='ok')
-        case('linked', program + proof, check, 'ok')
-        for mode in ((), check):
+        case('linked', program + proof, component, 'ok')
+        redundant = ('S ' if program == raw else '') + program + program.splitlines()[-1] + '\n' + proof
+        case('still affine', redundant, component, 'ok')
+        for mode in ((), form, check):
+            case('linked only', program + proof, mode, 'whole', 'whole')
+            case('redundant', redundant, mode, 'whole', 'whole')
+        for mode in (elf, component):
             case('false affine', program + proof.replace('in1', 'in0'), mode, 'reject', 'reject')
             case('bad logic after proof', program + proof + logic.replace('P -> P', 'P -> Q'),
                  mode, 'reject', 'reject')
@@ -66,10 +81,14 @@ def exercise(compiler, work):
 
     # A matching external artifact is not a proof about the source. These
     # programs emit the same bytes because affine declarations are erased.
-    for mode in ((), ('--kind', 'form'), ('--kind', 'serialized'), ('--object', 'leaf')):
+    for mode in (elf, rows, ('--kind', 'serialized'), ('--object', 'leaf')):
         source.write_text(registers + proof)
         run('reference from linked build', [*mode, 'A.form', 'artifact'], 'ok', True)
         (work / 'good').write_bytes(output.read_bytes())
+        if mode == rows:
+            for target in ((), form):
+                case('reference does not promote a component', registers + proof,
+                     (*target, '--reference', 'good'), 'whole', 'whole')
         case('same bytes, stripped proof', registers, (*mode, '--reference', 'good'))
         case('same bytes, false proof', registers + proof.replace('in1', 'in0'),
              (*mode, '--reference', 'good'), 'reject', 'reject')
@@ -81,14 +100,16 @@ def exercise(compiler, work):
                  '(B -> B) -> (B -> B) -> B -> (B -> L -> L) -> L -> L\n'
                  f'def snapshot : Bytes := {atom}\n'
                  f'theorem kept (P : Bytes -> Prop) (h : P snapshot) : P {atom} := h\n')
-        for mode in ((), check, ('--proof-frame',)):
+        for mode in (elf, component, ('--proof-frame',)):
             case(f'only {atom}', registers + claim, mode)
 
     image = (EXAMPLES / 'image.form').read_text()
     quote, marker, _ = image.partition('theorem sum :')
     if not marker or '@image' not in quote:
         raise AssertionError('image fixture changed')
-    for mode in ((), check, ('--proof-frame',)):
+    for mode in ((), form, check):
+        case('transport only', quote, mode, 'whole', 'whole')
+    for mode in (elf, component, ('--proof-frame',)):
         # Unlike a bare reference, this target relates a pre-existing model
         # to the entire image. The proof's spelling and name are irrelevant.
         case('whole image', quote.replace('exact_row', 'renamed'), mode, 'ok')
@@ -116,7 +137,8 @@ def exercise(compiler, work):
     case('imports only', 'import Imported\n' + registers)
     (work / 'raw.sys').write_text(raw)
     run('raw suffix', ['raw.sys', 'artifact'], 'missing')
-    run('explicit raw', [OPT, 'raw.sys', 'artifact'], 'ok', True)
+    run('raw program cannot opt out', [OPT, 'raw.sys', 'artifact'], 'whole')
+    run('explicit raw', [*elf, OPT, 'raw.sys', 'artifact'], 'ok', True)
 
     plain = 'system\nproc leaf x\nreturn x\nend\n'
     assembly = ('--assembly',)

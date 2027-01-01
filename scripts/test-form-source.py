@@ -482,7 +482,7 @@ inductive Many (A B : Type) : Type1 where
           'single failed type checking')
     program = 'registers x y result\nresult = x + y\n'
     linked = program + 'theorem sum : out2 = in0 + in1 by affine\n'
-    for options in (('--kind', 'elf'), ('--kind', 'serialized'), ('--kind', 'form'),
+    for options in (('--kind', 'elf'), ('--kind', 'serialized'), ('--kind', 'rows'),
                     ('--object', 'sum', '--return', '2')):
         # Unrelated indexed proofs cannot vouch for the addition.
         native(program + dialogue, *options, error='missing implementation proof')
@@ -555,9 +555,12 @@ def main(tmp):
     run(sample.replace('preserved', 'double'), 'duplicate theorem')
     run(sample + 'F', 'expected Sys program')
 
-    def check(text, error=None, *, imported=0, unverified=False):
+    def check(text, error=None, *, imported=0, unverified=False, rows=False):
         source.write_text(text)
-        args = [ROOT/'form', '--check', source]
+        args = [ROOT/'form', '--check']
+        if rows:
+            args.extend(['--kind', 'rows'])
+        args.append(source)
         if unverified:
             args.append('--unverified')
         result = subprocess.run(args, capture_output=True, text=True, timeout=45)
@@ -776,7 +779,7 @@ theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P
              'theorem kept : out0 = in0 by affine\n'
              'theorem cleared : out2 = 0 by affine\n')
     run(alias.replace('out2 = 0', 'out2 = in2'), 'cleared failed')
-    for kind in ('elf', 'form', 'serialized'):
+    for kind in ('elf', 'rows', 'serialized'):
         assert run(alias, kind=kind) == run('A 2 0 2 0 0 1 0 0 2', kind=kind)
         assert run('registers x y\nx=x\nx=3+4\n', kind=kind) == run(
             'A 5 0 2 0 0 1 0 0 2 0 2 3 0 0 3 4 0 1 0 2 3', kind=kind)
@@ -790,11 +793,11 @@ theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P
     # Commuting the sum preserves the affine theorem, but not the words.
     exact = (ROOT/'examples/image.form').read_text()
     commuted = exact.replace('result = x + y', 'result = y + x')
-    check(exact)
-    check(commuted, 'exact_row failed type checking')
-    check(commuted.split('def ImageFold')[0] + 'theorem sum : out2 = in0 + in1 by affine')
-    assert run(exact, kind='form') == struct.pack('<4Q', 1, 2, 0, 1)
-    for kind in ('form', 'elf', 'serialized'):
+    check(exact, rows=True)
+    check(commuted, 'exact_row failed type checking', rows=True)
+    check(commuted.split('def ImageFold')[0] + 'theorem sum : out2 = in0 + in1 by affine', rows=True)
+    assert run(exact, kind='rows') == struct.pack('<4Q', 1, 2, 0, 1)
+    for kind in ('rows', 'elf', 'serialized'):
         assert run(exact, kind=kind) == run(exact.split('def ImageFold')[0], kind=kind)
         run(commuted, 'exact_row failed type checking', kind)
         run(exact.replace('result = x + y', 'result = x + y\nresult = x + y'),
@@ -812,9 +815,9 @@ theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P
     check('import Remote\nF', 'only explicit term')
     (tmp/'Remote.form').write_text(body + '# @image is inert here\n')
     check('import Remote\nF\ndef keep : ImageFold := (fun (image : ImageFold) => @image) @image',
-          imported=1, unverified=True)
+          imported=1, unverified=True, rows=True)
     full = 2**64 - 1
-    assert run(f'L 0 {full}\n' + image, kind='form') == struct.pack('<4Q', 0, 0, full, 0)
+    assert run(f'L 0 {full}\n' + image, kind='rows') == struct.pack('<4Q', 0, 0, full, 0)
     print('PASS: reflected ISA words, stale/absent images, imported scope and erasure')
 
     folds = (ROOT/'FormLang/ByteFold.form').read_text()
@@ -822,13 +825,13 @@ theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P
     tiny = 'L 0 7\n'
     for atom in ('@source', '@payload'):
         quote = byte_fold + f'def quoted : ByteFold := {atom}\n'
-        check(tiny + quote, unverified=True)
+        check(tiny + quote, unverified=True, rows=True)
         check(quote, 'invalid term syntax')
         check('A 0\n' + quote, 'invalid term syntax')
         check(tiny + quote.replace(atom, atom + 'X'), 'invalid term syntax')
         (tmp/'Remote.form').write_text(quote)
         check('import Remote\n' + tiny, 'only explicit term')
-        for kind in ('form', 'elf', 'serialized'):
+        for kind in ('rows', 'elf', 'serialized'):
             assert run(tiny + quote, kind=kind) == run(tiny, kind=kind)
     print('PASS: root-only source and payload quotes and erasure')
 
@@ -1794,7 +1797,7 @@ inductive Trail : Count -> Prop where
     check('theorem bad : forall i. P[i] by logic at 1 k', 'EARLIER_INDEX')
     check('theorem bad : forall i. P[i] by logic generalize k; generalize k', 'fresh')
     check('theorem bad : forall i. forall j. P[i] by logic intro', 'single index binder')
-    check(sample)
+    check(sample, rows=True)
     check('F', 'no theorems')
     check('theorem fake : out1 = in1 by affine', 'missing or incomplete')
     check('theorem fake : P by logic exact 1', 'fake failed')

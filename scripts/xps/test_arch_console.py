@@ -53,9 +53,9 @@ def _shell(m):
         lines.extend((_LINE + line, *output))
         return _screen(m, *lines, _LINE)
 
-    command('form --check /demo.form', 'checked doubled by affine')
-    command('form --kind form /demo.form binary', 'checked doubled by affine',
-            '/demo.form -> binary (32 form bytes)')
+    command('form --check --kind rows /demo.form', 'checked doubled by affine')
+    command('form --kind rows /demo.form binary', 'checked doubled by affine',
+            '/demo.form -> binary (32 component ISA bytes)')
     compiler = command('wc -c binary', '32 binary')
     command('git init -q')
     command('cp /demo.form demo.form')
@@ -65,7 +65,7 @@ def _shell(m):
     command('git log -1 --format=%an:%ae', 'Form Offline:offline@localhost')
     command('git ls-remote .', "fatal: transport 'file' not allowed")
     command('git show HEAD:demo.form >saved.form')
-    history = command('form --check saved.form', 'checked doubled by affine')
+    history = command('form --check --kind rows saved.form', 'checked doubled by affine')
 
     def editor(row, prefix):
         wayland._wait(m, lambda image: text_screen.prefix(image, row, prefix), 'missing ' + prefix)

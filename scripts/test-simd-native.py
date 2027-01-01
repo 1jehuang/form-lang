@@ -76,14 +76,14 @@ class Simd(unittest.TestCase):
         source = (ROOT/'examples/simd.form').read_text()
         self.execute(source, 32, list(range(11, 82, 10)), (128, 256, 512))
         images = {}
-        for kind in ('elf', 'form', 'serialized'):
+        for kind, seed_kind in (('elf', 'elf'), ('rows', 'form'), ('serialized', 'serialized')):
             images[kind] = self.build(source, kind)
-            self.assertEqual(self.build(source, kind, reference=True), images[kind])
-        rows = list(struct.iter_unpack('<4Q', images['form']))
+            self.assertEqual(self.build(source, seed_kind, reference=True), images[kind])
+        rows = list(struct.iter_unpack('<4Q', images['rows']))
         self.assertEqual(rows[0], (16, 3, 0, 0))
         self.assertNotIn(5, [row[0] for row in rows])
         self.assertEqual(rows[-1], (7, 1, 13, 0))
-        self.assertEqual(images['serialized'], struct.pack('<2Q', 4, len(rows)) + images['form'])
+        self.assertEqual(images['serialized'], struct.pack('<2Q', 4, len(rows)) + images['rows'])
         # Jump over an eight-slot operation, then jump to the terminal ecall.
         self.execute('registers x\nvectors v\nx = 0\nv = 7\nif x == 0 goto save\n'
                      'v = [x]\nsave:\n[32] = v\ngoto done\n[32] = x\ndone:\n', 32, [7]*4)

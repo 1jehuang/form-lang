@@ -41,7 +41,7 @@ if [[ -x /usr/bin/save && -d /persist ]]; then
     printf 'Type save to checkpoint /persist. Home is temporary.\n'
 else
     cd "$HOME"
-    printf 'Temporary home. Try nano hello.txt or form --check /double.form.\n'
+    printf 'Temporary home. Try nano hello.txt or form --check --kind rows /double.form\n'
 fi
 printf 'Git: local main, %s <%s>. Local: lynx page.html, preview note.txt.\n' "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL"
 if [[ -x /usr/bin/play ]]; then

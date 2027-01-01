@@ -56,7 +56,7 @@ def capture(work, path, siblings=(), *, proof_only=False, reservations=None, unv
         assert elf[0x5000:] == payload
         artifact = list(elf)
         out = work/f'{path.stem}.elf.out'
-        args = [path, out]
+        args = ['--kind', 'elf', path, out]
     # Replay the common grammar on the exact cold core as well as the live
     # command. Independent RV64 runs determine the expected ELF, not either
     # candidate. Never accept a prior publication as a fresh one.
@@ -182,7 +182,7 @@ def check_denials(work):
              b'affine requires only RV64 register loads')]:
         bad.write_bytes(program + b'\ntheorem ok : A -> A by logic intro; exact 1\n'
                         b'theorem bad : ' + claim + b'\n')
-        p = subprocess.run([ROOT/'form', bad, out, '--unverified'], env={'PATH': ''}, timeout=60,
+        p = subprocess.run([ROOT/'form', '--kind', 'elf', bad, out, '--unverified'], env={'PATH': ''}, timeout=60,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if p.returncode != 1 or diagnostic not in p.stdout:
             raise AssertionError((claim, p.returncode, p.stdout))

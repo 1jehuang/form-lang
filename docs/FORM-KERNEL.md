@@ -4,7 +4,7 @@
 
 This page covers proof checkers, not the [Form Kernel operating system](RESIDENT.md#linux-applications).
 For writing proofs, start with the [language guide](FORM-LANGUAGE.md).
-To exercise all three checkers, run `./form --check examples/mixed.form`
+To exercise all three checkers, run `./form --check --kind rows examples/mixed.form`
 from a trusted checkout on Linux x86-64. This checks the source without
 emitting an image.
 

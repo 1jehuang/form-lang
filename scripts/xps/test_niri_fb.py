@@ -88,7 +88,7 @@ def exercise(m):
     tag = secrets.token_hex(6)
     test_fb_foot._line(m, 'echo $$ >first')
     test_fb_foot._line(m, rf"printf '\043 {tag}\n' >scratch.form && cat /demo.form >>scratch.form")
-    test_fb_foot._line(m, 'form --check /demo.form >/dev/null && echo checked >>result')
+    test_fb_foot._line(m, 'form --check --kind rows /demo.form >/dev/null && echo checked >>result')
     test_fb_foot._line(m, r"printf '\e7\e[999;999H\e[10D\e[48;2;91;168;230m        \e[0m\e8\n'")
     painted = _wait(m, lambda image: _visible(image) and _marker(image),
                     'no lower-right truecolor response')
@@ -104,10 +104,11 @@ def exercise(m):
 
     test_fb_foot._line(m, 'preview scratch.form')
     second = focus('ret', False)
-    test_fb_foot._line(m, 'test $$ -ne "$(cat first)" && form --check scratch.form >/dev/null && echo shared >>result')
+    test_fb_foot._line(m, 'test $$ -ne "$(cat first)" && '
+                          'form --check --kind rows scratch.form >/dev/null && echo shared >>result')
     url = 'http://127.0.0.1:8080/'
     test_fb_foot._line(m, f'curl -fsS {url}scratch.form >copy.form && diff scratch.form copy.form && '
-                          'form --check copy.form >/dev/null && head -1 copy.form >>result')
+                          'form --check --kind rows copy.form >/dev/null && head -1 copy.form >>result')
     test_fb_foot._line(m, f'curl -sf {url}missing.txt; echo missing=$? >>result')
     focus('left', True)
     focus('right', False)

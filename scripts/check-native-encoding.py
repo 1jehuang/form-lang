@@ -161,7 +161,7 @@ def compile_pair(work, name, rows, words):
     payload = b''.join(struct.pack('<I', word) for word in words)
     module, tape, elf = (work / (name + ext) for ext in ('.form', '.bin', '.elf'))
     module.write_text(source(rows) + pins(rows, payload))
-    for kind, output in [('form', tape), ('elf', elf)]:
+    for kind, output in [('rows', tape), ('elf', elf)]:
         check(work, ['--kind', kind, module, output], ['exactImage', 'exactPayload'])
     if tape.read_bytes() != image or elf.read_bytes()[0x5000:] != payload:
         raise RuntimeError(f'{name}: published rows or bytes differ from the checked folds')

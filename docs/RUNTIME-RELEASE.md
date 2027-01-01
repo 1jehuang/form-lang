@@ -5,7 +5,8 @@
 A **release spec** says what the artifact must do, in which environments,
 and against which alternatives and costs it is compared. A proof shows
 that particular bytes meet the spec. Approval is a separate decision:
-`--spec KEY` selects an entry in the reviewed registry, not an arbitrary proof.
+`--spec KEY` or a [source header](#from-source-to-certificate) selects an
+entry in the reviewed registry, not an arbitrary proof.
 
 This checkout approves **six specs and seven exact images** in the
 [registry](../config/runtime-policies.json). A static work report, successful
@@ -32,6 +33,49 @@ For ADD it means executed records. None certifies physical timing. The
 AVX2 and RV64 certificates use explicit instruction and environment models,
 not an approval of the CPU, loader, caller or application.
 
+## From source to certificate
+
+[add.form](../examples/add.form) names its contract with
+[`implements "form-isa/add-u64/v1"`](FORM-LANGUAGE.md#name-a-form-isa-contract).
+Run from the trusted Linux x86-64 checkout root with the matching checker
+and `bootstrap/form.sha256`, pinned `config/runtime-policies.json` and
+`FormLang/` proof sources. `--build` also needs the pinned RV64 compiler
+seed (`bootstrap/native.elf` here), even though the artifact is **not** RV64.
+
+```sh
+./form --check examples/add.form
+./form examples/add.form out.bin
+./form --build examples/add.form out.zip
+```
+
+Each command compiles the source. `--check` writes no image, the second
+command writes the checked packed bytes, and `--build` certifies its own
+freshly compiled image without reading `out.bin`. A refusal preserves the
+previous binary or ZIP under the [file assumptions](FORM-PROCESS.md#file-publication-and-reboot).
+Check the exit status before using an existing output.
+
+The host looks up the SHA-256 of the **complete packed image** under the
+named key. Here it finds `ReleaseAdd.addLiteral`. The digest only selects
+the proof. The checker verifies it against the literal bytes, including
+operand order. `y + x` selects `ReleaseAdd.swapLiteral` at the same price:
+32 bytes and one executed ADD. A missing or mismatched proof fails. Even
+a correct two-record sum loses on [modeled cost](#one-add-two-surfaces).
+This proves neither hardware timing nor correctness of the host compiler.
+
+To pin the expected contract or proof independently of the source, append
+`--spec form-isa/add-u64/v1`, `--certificate ReleaseAdd.addLiteral` or both
+to `--build`. Each supplied value must match. To certify bytes you already
+have, `--publish` still requires both:
+
+```sh
+./form --publish out.bin from-bytes.zip \
+  --spec form-isa/add-u64/v1 --certificate ReleaseAdd.addLiteral
+```
+
+Only registered `form-isa/` contracts can be named in this header.
+Ordinary source proofs and development builds do not by themselves certify
+final bytes, and a packed image proof does not extend to an ELF or wrapper.
+
 ## Can one image satisfy two specs?
 
 **No, for these six specs.** [rPolicyUnique](../FormLang/ReleaseSeparation.form)
@@ -52,7 +96,7 @@ Two pairs share a length. The 32-byte ADD records differ in their source
 fields. The 12-byte RV64 copy starts with `93` (hex), while the inline
 decoder requires a VEX prefix (`c4` or `c5`) for nonempty code. These
 observations distinguish already proved images. They cannot certify a new
-image or replace `--spec`.
+image or choose the intended contract.
 
 Run `./form --check FormLang/ReleaseSeparation.form` for the theorem.
 [The release regression](../scripts/test-release-form.py) checks the registry
@@ -142,7 +186,7 @@ d=$(mktemp -d)
 printf 'A 1 1 2 0 1\ntheorem sum : out2 = in0 + in1 by affine\n' > "$d/asm.form"
 PATH='' ./form --build examples/image.form "$d/sys.zip" \
   --spec form-isa/add-u64/v1 --certificate ReleaseAdd.addLiteral
-PATH='' ./form --kind form "$d/asm.form" "$d/asm.bin"
+PATH='' ./form --kind rows "$d/asm.form" "$d/asm.bin"
 PATH='' ./form --publish "$d/asm.bin" "$d/asm.zip" \
   --spec form-isa/add-u64/v1 --certificate ReleaseAdd.addLiteral
 cmp "$d/sys.zip" "$d/asm.zip"
@@ -194,7 +238,7 @@ PATH='' ./form --build "$d/twice.form" "$d/twice.zip" \
 
 ```sh
 d=$(mktemp -d)
-./form FormLang/ReflectedCopy.form "$d/copy.elf"
+./form --kind elf FormLang/ReflectedCopy.form "$d/copy.elf"
 dd if="$d/copy.elf" of="$d/copy.bin" bs=1 skip=20480 status=none
 PATH='' ./form --publish "$d/copy.bin" "$d/copy.zip" \
   --spec rv64/copy-zero/v1 --certificate ReleaseCopy.copyLiteral

@@ -22,7 +22,7 @@ sha256sum -c bootstrap/form.sha256
 
 # Optional individual declarations. No image execution or guest launch.
 ./form --check scripts/xps/Layout.form
-./form --check FormLang/XpsPage.form
+./form --check --kind rows FormLang/XpsPage.form
 ./form --check FormLang/XpsScanCall.form
 ./form --check FormLang/XpsLoadedOs.form
 ./form --check FormLang/XpsInstall.form

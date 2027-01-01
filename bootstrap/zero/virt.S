@@ -67,7 +67,7 @@ file:
     li t1, top
     bgeu t0, t1, fail
     li a3, archive
-    li a4, archive+1048576
+    li a4, request           # exclusive end of the 2 MiB tools archive
     j header
 app_file:
     li a3, request+16
@@ -468,6 +468,8 @@ compiler:
     sd zero, 131*8(t0)
     li t0, host+993*8
     sd zero, 0(t0)           # No unverified mode in the bare protocol.
+    li t0, host+7792*8
+    sd zero, 0(t0)           # No registry to discharge an implements header.
     li t0, host+100000*8
     lla t1, root
 1:

@@ -110,7 +110,7 @@ def check(tmp, compiler):
     blob = build(linux, SOURCE, dest)
     if blob[0x5000:] != PAYLOAD or build(guest, SOURCE, tmp/'guest.elf') != blob:
         raise AssertionError('entire host and RV64 ELF candidates must agree')
-    for kind, expected in [('form', ROWS), ('serialized', struct.pack('<2Q', 4, 2) + ROWS)]:
+    for kind, expected in [('rows', ROWS), ('serialized', struct.pack('<2Q', 4, 2) + ROWS)]:
         if build(linux, SOURCE, tmp/kind, kind) != expected:
             raise AssertionError(f'incorrect {kind} output')
     observe(dest, PAYLOAD, {5: [0]*3, 6: [0]*3, 7: [0]*3})
@@ -146,7 +146,7 @@ def check(tmp, compiler):
     if build([*linux, '--unverified'], probe, tmp/'probe.elf') != blob:
         raise AssertionError('the standalone payload proof changed the output')
     probe.write_text(text.replace('dst = src', 'dst = dst'))
-    for kind in ('elf', 'serialized', 'form'):
+    for kind in ('elf', 'serialized', 'rows'):
         build([*linux, '--unverified'], probe, dest, kind, reject='exact_payload failed type checking')
         if not os.path.samestat(before, dest.stat()) or dest.read_bytes() != blob:
             raise AssertionError(f'stale {kind} payload proof replaced the output')
@@ -161,7 +161,7 @@ def check(tmp, compiler):
     blob = build(linux, ADD, dest)
     if blob[0x5000:] != ADD_PAYLOAD or build(guest, ADD, tmp/'guest-add.elf') != blob:
         raise AssertionError('the published ADD images disagree')
-    if build(linux, ADD, tmp/'add.bin', 'form') != ADD_ROWS:
+    if build(linux, ADD, tmp/'add.bin', 'rows') != ADD_ROWS:
         raise AssertionError('expected one explicit Form ADD record')
     observe(dest, ADD_PAYLOAD, {5: [0, 0], 6: [0, 0]})
     value = 2**63 - 1  # largest input for which doubling fits the proof's word bound

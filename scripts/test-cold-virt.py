@@ -15,6 +15,10 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULT = 0x80010000
+ARCHIVE = 0x81000000
+REQUEST = 0x81200000
+ARCHIVE_LIMIT = REQUEST - ARCHIVE
+APP_BODY_LIMIT = 2097152  # excludes the separate 16-byte request header
 MISSING = 994  # slot 23: no linked program proof
 HOST_RAM = 0x8f000000
 # Kind, output buffer (word address), width and maximum element count
@@ -44,7 +48,7 @@ def sources():
     return files
 
 
-def pack(files, limit=1048576):
+def pack(files, limit=ARCHIVE_LIMIT):
     blob = b''.join(name.encode('ascii') + b'\0' + data + b'\0'
                     for name, data in files.items()) + b'\0'
     if len(blob) > limit:
@@ -87,13 +91,13 @@ def app_request(kind, sources):
         if (not re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]{0,249}\.form', name) or
                 not 0 < len(data) <= 131072 or not data.isascii() or b'\0' in data):
             raise ValueError(f'invalid application source: {name}')
-    body = pack(dict(sorted(sources.items())), 2097152)
+    body = pack(dict(sorted(sources.items())), APP_BODY_LIMIT)
     return struct.pack('<QQ', APP[kind][0], len(body)) + body
 
 
 def unpack_request(raw):
     # Check only the transport. Never resolve imports or check Form here.
-    if not 16 < len(raw) <= 2097152 + 16:
+    if not 16 < len(raw) <= APP_BODY_LIMIT + 16:
         raise ValueError('invalid request length')
     tag, size = struct.unpack_from('<QQ', raw)
     kind = next((name for name, spec in APP.items() if spec[0] == tag), None)
@@ -137,6 +141,8 @@ def read_app(save, kind, reject=None):
 
 
 def boot(args, blob, negative=False, *, kind=None, app=None, reject=None):
+    if len(blob) > ARCHIVE_LIMIT:
+        raise ValueError('tools archive overlaps the application request')
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         ram = Path(tmp)
         (ram / 'monitor').write_bytes(bytes.fromhex((ROOT / 'bootstrap/zero/virt.hex').read_text()))
@@ -144,11 +150,11 @@ def boot(args, blob, negative=False, *, kind=None, app=None, reject=None):
         cmd = [args.qemu, '-machine', 'virt', '-accel', 'tcg', '-smp', '1', '-m', '512M',
                '-bios', 'none', '-nodefaults', '-display', 'none', '-nic', 'none',
                '-device', 'loader,file=monitor,addr=0x80000000,force-raw=on',
-               '-device', 'loader,file=archive,addr=0x81000000,force-raw=on',
+               '-device', f'loader,file=archive,addr={ARCHIVE:#x},force-raw=on',
                '-qmp', 'stdio']
         if app is not None:
             (ram / 'application').write_bytes(app_request(kind, app))
-            cmd += ['-device', 'loader,file=application,addr=0x81200000,force-raw=on']
+            cmd += ['-device', f'loader,file=application,addr={REQUEST:#x},force-raw=on']
         with subprocess.Popen(cmd, cwd=ram, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True) as vm:
             def request(command, **kwargs):
@@ -217,6 +223,28 @@ def run_application(args, blob, kind):
         print(hashlib.sha256(data).hexdigest())
 
 
+def archive_controls(args, files, size, expected):
+    # Put birth, read on reset, at the far end of the tools region.
+    pad = 'bootstrap/zero/Pad'
+    filler = b'x' * (ARCHIVE_LIMIT - size - len(pad) - 2)
+    padded = dict(sorted((files | {pad: filler}).items()))
+    full = pack(padded)
+    if len(full) != 2097152 or not full.endswith(files[BIRTH] + b'\0\0'):
+        raise AssertionError('expected birth at the 2 MiB boundary')
+    if boot(args, full) != expected:
+        raise RuntimeError('cold build changed at the tools archive limit')
+    try:
+        pack(padded | {BIRTH: files[BIRTH] + b'\n'})
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError('packed a tools archive one byte into the request')
+    # Blank lines are harmless to birth. Without either NUL, even the first
+    # zero byte of the absent application must not terminate the final body.
+    boot(args, full[:-2] + b'\n\n', negative=True)
+    print('accepted: 2 MiB of tools; rejected: overflow and unterminated birth', flush=True)
+
+
 def app_controls(args, blob):
     # The differential oracle sees the exact same files once per fixture.
     # No host output, frame or expected count is supplied to the VM.
@@ -269,7 +297,9 @@ theorem route : Gate_At Gate_K3 3 Gate_call := Gate_Here Gate_K3
             wire = (root / 'request').read_bytes()
             if wire != app_request(kind, app) or unpack_request(wire) != (kind, app):
                 raise RuntimeError(f'bare request bytes differ: {name}')
-            cmd = ['--check', 'Root.form'] if kind == 'check' else ['--kind', kind, 'Root.form', 'out']
+            # The monitor checks component linkage, not hosted program admission.
+            cmd = (['--check', '--kind', 'rows', 'Root.form'] if kind == 'check' else
+                   ['--kind', 'rows' if kind == 'form' else kind, 'Root.form', 'out'])
             log = subprocess.check_output([Path('form').resolve(), *cmd], env={}, cwd=root)
             answer = b'' if kind == 'check' else (root / 'out').read_bytes()
             count = sum(line.startswith(b'checked ') for line in log.splitlines())
@@ -285,6 +315,7 @@ theorem route : Gate_At Gate_K3 3 Gate_call := Gate_Here Gate_K3
     boot(args, blob, kind='form', app={'Root.form': b''.join(partial), **closure}, reject=MISSING)
     print('rejected without output: partial reset image', flush=True)
     for name, source, kind, code in [
+            ('no bare registry', b'implements "form-isa/add-u64/v1"\n' + mixed, 'elf', 977),
             ('unlinked code', b'L 26 0\n', 'form', MISSING),
             ('unwritten register', b'L 26 0\ntheorem keep : out0 = in0 by affine\n', 'check', MISSING),
             ('SIMD', simd, 'elf', MISSING),
@@ -356,6 +387,7 @@ def main():
             raise RuntimeError(f'native output differs from {oracle}')
         print(f'identical to {oracle}', flush=True)
     if args.controls:
+        archive_controls(args, files, len(blob), (output, native))
         for label, changed in [
             ('missing birth', {k: v for k, v in files.items() if k != BIRTH}),
             ('trailing seed separator', files | {SEED: files[SEED] + b'\n'}),

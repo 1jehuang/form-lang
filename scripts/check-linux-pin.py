@@ -39,7 +39,7 @@ def word(n):
 
 
 def compile_(src, out, verified):
-    cmd = [FORM] + ([] if verified else ['--unverified']) + ['--kind', 'form', str(src), str(out)]
+    cmd = [FORM] + ([] if verified else ['--unverified']) + ['--kind', 'rows', str(src), str(out)]
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=src.parent)
     return r.returncode, (r.stdout + r.stderr).strip()
 

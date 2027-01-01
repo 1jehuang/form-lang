@@ -5,8 +5,8 @@ Choose fresh paths: success can replace the destination.
 
 ```sh
 ./form --kind serialized FormLang/ReflectedCopy.form copy.ser
-./form --kind form FormLang/ReflectedCopy.form copy.bin
-./form FormLang/ReflectedCopy.form copy.elf
+./form --kind rows FormLang/ReflectedCopy.form copy.bin
+./form --kind elf FormLang/ReflectedCopy.form copy.elf
 ```
 
 These produce prefix Sys words, Form ISA records and a bootable
@@ -27,7 +27,7 @@ the program instead of spilling. Labels mark record positions. Named
 programs serialize as one assembly node (`4`, row count, rows).
 [Raw Sys](#checked-sys) bypasses this frontend.
 
-Save this as `self.form` and run `./form --kind form self.form self.bin`:
+Save this as `self.form` and run `./form --kind rows self.form self.bin`:
 
 ```text
 registers x y
@@ -92,8 +92,8 @@ index before scaling by eight and traps with `ebreak` on a bad span. This
 excludes UART and out-of-range words, not unowned or inaccessible RAM.
 
 ```sh
-./form examples/simd.form simd.elf --unverified
-./form --kind form examples/simd.form simd.bin --unverified
+./form --kind elf examples/simd.form simd.elf --unverified
+./form --kind rows examples/simd.form simd.bin --unverified
 qemu-system-riscv64 -M virt -m 256M -bios none -nographic \
   -cpu rv64,v=true,vlen=128,elen=64 -kernel simd.elf
 python3 scripts/test-simd-native.py -v

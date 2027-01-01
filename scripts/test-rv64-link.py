@@ -74,7 +74,7 @@ def test(d, compiler):
         'L 0 1\ntheorem check : out0 = 1 by affine\n')
     sources = {}
     for source in ('Double.form', 'KernelReady.form', 'Wide.form', 'Edges.form'):
-        run(d, compiler, source, source+'.elf')
+        run(d, compiler, '--kind', 'elf', source, source+'.elf')
         data = (d/(source+'.elf')).read_bytes()
         sources[struct.unpack(f'<{len(data)//4}I', data)] = source
 
@@ -98,13 +98,13 @@ def test(d, compiler):
     faulty = d/'faulty'
     run(d, compiler, '--rebuild', faulty.name)
     for source in sources.values():
-        run(d, faulty, source, 'clean.elf')
+        run(d, faulty, '--kind', 'elf', source, 'clean.elf')
         if (d/'clean.elf').read_bytes() != (d/(source+'.elf')).read_bytes():
             raise RuntimeError(f'{source}: control ELF changed')
     for source, name in probes.items():
         output = d/'old.elf'
         output.write_bytes(b'previous output')
-        run(d, faulty, source, output.name, reject=True)
+        run(d, faulty, '--kind', 'elf', source, output.name, reject=True)
         if output.read_bytes() != b'previous output':
             raise RuntimeError(f'{name}: replaced previous output')
         print(f'rejected {name}, preserved previous output')

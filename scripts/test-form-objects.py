@@ -26,7 +26,7 @@ class ImageClaimTests(unittest.TestCase):
             for index, expected in enumerate((image, image[:-8] + bytes([1]) + bytes(7))):
                 source.write_text(with_image_claim(text, expected))
                 out = root / f'{index}.bin'
-                result = subprocess.run(['./form', '--kind', 'form', source, out], cwd=ROOT,
+                result = subprocess.run(['./form', '--kind', 'rows', source, out], cwd=ROOT,
                                         capture_output=True, text=True)
                 if index:
                     self.assertNotEqual(result.returncode, 0)

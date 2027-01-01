@@ -30,12 +30,12 @@ def test(work, host=ROOT/'form', root=ROOT):
             raise AssertionError(result)
         return result.stdout.splitlines()
 
-    if run(sample, '--check') != CHECKED or output.exists():
+    if run(sample, '--check', '--kind', 'rows') != CHECKED or output.exists():
         raise AssertionError('incorrect mixed proof-only result')
     # The extra imported declaration and the final witness share one term job.
     linked = 'import Library\n' + sample
     sibling.write_text('def Witness : Type := Prop\n')
-    for kind in ('elf', 'form', 'serialized'):
+    for kind in ('elf', 'rows', 'serialized'):
         args = output, '--kind', kind
         run(program, *args, '--unverified')
         plain = output.read_bytes()

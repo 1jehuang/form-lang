@@ -29,7 +29,7 @@ def check_publication(kit, name):
         old = parent/'prior'
         old.write_bytes(b'prior bytes')
         prior = old.lstat()
-        args = ['./out/form3', f'examples/{name}.form', dest.relative_to(kit)]
+        args = ['./out/form3', '--kind', 'elf', f'examples/{name}.form', dest.relative_to(kit)]
         if name == 'simd':
             args.append('--unverified')
 
@@ -220,16 +220,16 @@ def check(kit):
         if (kit/f'bootstrap/{pin}.sha256').read_text().strip() != sha256((kit/'out'/name).read_bytes()).hexdigest():
             raise AssertionError(name)
     run('--kind', 'serialized', 'bootstrap/stage1.form', 'out/replay', '--reference', 'out/stage1.ser', '--unverified')
-    run('examples/double.form', 'out/double.elf', host='./out/form3')
-    run('examples/simd.form', 'out/simd.elf', '--unverified', host='./out/form3')
+    run('--kind', 'elf', 'examples/double.form', 'out/double.elf', host='./out/form3')
+    run('--kind', 'elf', 'examples/simd.form', 'out/simd.elf', '--unverified', host='./out/form3')
     for name in ('double', 'simd'):
         check_publication(kit, name)
     print('PASS: scalar and vector host publication, symlink refusal, zero, short and exact file limits')
-    run('examples/simd.form', 'out/simd-again.elf', '--reference', 'out/simd.elf', '--unverified')
-    run('--kind', 'form', 'examples/simd.form', 'out/simd.bin', '--unverified', host='./out/form3')
+    run('--kind', 'elf', 'examples/simd.form', 'out/simd-again.elf', '--reference', 'out/simd.elf', '--unverified')
+    run('--kind', 'rows', 'examples/simd.form', 'out/simd.bin', '--unverified', host='./out/form3')
     if (kit/'out/simd.bin').read_bytes()[:32] != struct.pack('<4Q', 16, 3, 0, 0):
         raise AssertionError('rebuilt host omitted the SIMD initialization record')
-    run('--check', 'examples/image.form', host='./out/form3')
+    run('--check', '--kind', 'rows', 'examples/image.form', host='./out/form3')
     # No script or PATH lookup may be needed to prepare a freestanding
     # application. Include only reachable sources and preserve spelling.
     client = kit/'Job.form'
@@ -266,7 +266,7 @@ def check(kit):
     # the same closure, even when referring to the real instruction image.
     copy = kit/'FormLang/ReflectedCopy.form'
     original = copy.read_text()
-    args = ('--kind', 'form', 'FormLang/ReflectedCopy.form', 'out/copy.bin')
+    args = ('--kind', 'rows', 'FormLang/ReflectedCopy.form', 'out/copy.bin')
     result = run(*args, host='./out/form3')
     image = kit/'out/copy.bin'
     expected = struct.pack('<8Q', 0, 2, 0, 0, 1, 1, 0, 2)
@@ -282,7 +282,7 @@ def check(kit):
     copy.write_text(original)
     # The checked ADD is a real Sys build. Its terminal ECALL occupies a
     # second slot but does not contribute a second retirement.
-    args = ('FormLang/ReflectedSys.form', 'out/add.elf')
+    args = ('--kind', 'elf', 'FormLang/ReflectedSys.form', 'out/add.elf')
     result = run(*args, host='./out/form3')
     image = kit/'out/add.elf'
     blob = image.read_bytes()
@@ -348,10 +348,10 @@ def check(kit):
             text += 'import Fill\nF\n'
         text += ''.join(f'def T{i}_{j} : Type := ' + 'P->'*80 + 'P\n' for j in range(350))
         (kit/f'F{i}.form').write_text(text.ljust(131072))
-    report = run('--check', 'F5.form', '--unverified').splitlines()
+    report = run('--check', '--kind', 'rows', 'F5.form', '--unverified').splitlines()
     if len(report) != 2101 or report[-1] != 'checked T5_349 by term':
         raise AssertionError('truncated term batch')
-    run('--kind', 'form', 'F5.form', 'out/limit.bin', '--unverified')
+    run('--kind', 'rows', 'F5.form', 'out/limit.bin', '--unverified')
     if (kit/'out/limit.bin').read_bytes() != struct.pack('<4Q', 5, 0, 0, 0):
         raise AssertionError('wrong image at full aggregate budget')
     last = kit/'F5.form'
@@ -361,13 +361,13 @@ def check(kit):
     (kit/'Extra.form').write_text('#')
     last.write_text(('import Extra\n' + text)[:131072])
     over = 'import closure exceeds 1048576 source bytes'
-    run('--check', 'F5.form', '--unverified', error=over)
-    run('--kind', 'form', 'F5.form', 'out/over', '--unverified', error=over)
+    run('--check', '--kind', 'rows', 'F5.form', '--unverified', error=over)
+    run('--kind', 'rows', 'F5.form', 'out/over', '--unverified', error=over)
     if (kit/'out/over').exists():
         raise AssertionError('published an oversized import closure')
     last.write_text(text.replace('T5_349 : Type', 'T5_349 : Prop'))
-    run('--check', 'F5.form', '--unverified', fail_at='T5_349')
-    run('--kind', 'form', 'F5.form', 'out/rejected', '--unverified', fail_at='T5_349')
+    run('--check', '--kind', 'rows', 'F5.form', '--unverified', fail_at='T5_349')
+    run('--kind', 'rows', 'F5.form', 'out/rejected', '--unverified', fail_at='T5_349')
     if (kit/'out/rejected').exists():
         raise AssertionError('published with an invalid final declaration')
     (kit/'input').write_bytes(b'\x01\x00')

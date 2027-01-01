@@ -33,7 +33,11 @@ proof_run() (
 # link the chart back to @payload and @image and reproduce the same rows.
 vector_quote() {
   local -a extra=()
-  if [[ $kind == program ]]; then extra=(-v bridge="$work" -f "$q/MixedBridge.awk"); fi
+  local format=rows
+  if [[ $kind == program ]]; then
+    format=form
+    extra=(-v bridge="$work" -f "$q/MixedBridge.awk")
+  fi
   cp "$1" "$work/Sample.form"
   cat >> "$work/Sample.form" <<'FORM'
 
@@ -42,7 +46,7 @@ def mvSample : (forall (B : Type2) (L : Type3),
 FORM
   "$form" --proof-frame "$work/Sample.form" "$work/frame" > "$work/frame.log"
   od -An -tu8 -v "$work/frame" | awk -f "$q/MixedBytes.awk" > "$work/bytes"
-  "$form" --kind form "$1" "$work/rows" > "$work/rows.log"
+  "$form" --kind "$format" "$1" "$work/rows" > "$work/rows.log"
   od -An -tu1 -v "$work/rows" > "$work/wire"
   awk -v out="$work" -f "$q/ScalarRows.awk" -f "$q/RvDigits.awk" -f "$q/RvInput.awk" \
     -f "$q/MixedQuote.awk" "${extra[@]}" "$work/wire" "$work/bytes"
@@ -299,7 +303,7 @@ theorem compilerPriced : MPImage certN (mvRows @image) (mvBytes @payload) :=
   mpVerified certN (mvRows @image) (mvBytes @payload) compilerVerified
 FORM
     } > "$work/Admitted.form"
-    if ! "$form" --kind form "$work/Admitted.form" "$work/verified" > "$work/verified.log" 2>&1; then
+    if ! "$form" --kind rows "$work/Admitted.form" "$work/verified" > "$work/verified.log" 2>&1; then
       echo 'machine proof rejected: mixed RV64' >&2
       tail -5 "$work/verified.log" >&2
       exit 1

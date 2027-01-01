@@ -131,7 +131,7 @@ def check_cache(lib, cpu, index, raw, apics):
 
 def vector_cases(d, lib):
     # The four rows are the reflected ISA subject of the four affine proofs.
-    run(d, FORM, '--kind', 'form', HERE / 'Lanes.form', 'lanes.bin')
+    run(d, FORM, '--kind', 'rows', HERE / 'Lanes.form', 'lanes.bin')
     rows = list(struct.iter_unpack('<4Q', (d / 'lanes.bin').read_bytes()))
     require(rows == [(1, i + 8, i, i + 4) for i in range(4)], 'unexpected scalar lane program')
     code = c.string_at(lib.xpsAdd, 20)

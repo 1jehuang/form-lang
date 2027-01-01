@@ -19,6 +19,11 @@ Use new names in a trusted, stable directory:
 Export resolves imports but **does not check proofs**. It packs the entry as
 `Root.form` with reached siblings (at most 4096 files including the entry).
 An imported `Root` would collide. Supply one request per boot.
+
+The bare compiler has no contract registry. Both `--bare-request` and the
+bare compiler reject headers such as `implements "form-isa/add-u64/v1"`,
+even if the program also has a local proof.
+
 There is no `--unverified` export option or request field. Every application
 goes through slot 23. Executable requests need a checked `by affine` claim
 about the last destination or a whole-ISA theorem linking an earlier model
@@ -50,9 +55,13 @@ on success and compares a present `bootstrap/native.elf` on host builds.
 
 `python3 scripts/test-cold-virt.py --controls` compares the host export to
 independent packing, boots changed tools and checks valid and rejected
-applications against Linux. The complete `FormLang/KernelReset.form` passes;
-removing its raw-image theorem fails even with the derived proof intact.
-Other refusals include a changed layout offset and a duplicate tool key. `python3 scripts/test-cold-sources.py` rebuilds
+applications against Linux. A full 2 MiB tools archive must reproduce both
+compilers. One extra byte fails packing, and a missing final body terminator
+must fail in the monitor rather than read into the application request.
+The complete `FormLang/KernelReset.form` passes. Removing its raw-image
+theorem fails even with the derived proof intact. Other refusals include a
+changed layout offset, a duplicate tool key and a contract header packed
+directly into the request. `python3 scripts/test-cold-sources.py` rebuilds
 the seed and both monitor encodings using Python, GNU binutils, Clang and LLD.
 
 ## Transport contract
@@ -62,16 +71,21 @@ The reset ROM enters machine mode at `0x80000000`. Load raw bytes before reset:
 
 | Address | Input |
 | --- | --- |
-| `0x80000000` | Decoded `bootstrap/zero/virt.hex` (2384 bytes). |
-| `0x81000000` | Up to 1 MiB: `bootstrap/host.txt`, `bootstrap/registers-seed.form`, `bootstrap/zero/birth.form` and the paths at keys 407–463. |
+| `0x80000000` | Decoded `bootstrap/zero/virt.hex` (2400 bytes). |
+| `0x81000000` | Up to 2 MiB: `bootstrap/host.txt`, `bootstrap/registers-seed.form`, `bootstrap/zero/birth.form` and the paths at keys 407–463. |
 | `0x81200000` | Optional: little-endian u64 kind (0 none, 1 ELF, 2 ISA, 3 Sys, 4 check), u64 body length, then up to 2 MiB of application texts. |
 
 Both text blobs repeat `name NUL body NUL` in strictly increasing ASCII
-name order with one extra final NUL. Bodies are nonempty ASCII without NUL.
-Tools use repository-relative paths. Applications use flat identifiers
-of up to 250 bytes plus `.form`, each source ≤131072 bytes. Normal checker
-limits still apply. The observer validates framing. The monitor uses bounded
-first-match lookup, not whole-archive validation.
+name order with one extra final NUL. Both limits include this framing.
+The monitor reads tools only in `[0x81000000, 0x81200000)`, even with no request.
+The request has its own 16-byte header followed by its bounded body.
+
+File bodies are nonempty ASCII without NUL. Tools use repository-relative
+paths. Applications use flat identifiers
+of up to 250 bytes plus `.form`, each source ≤131072 bytes. The compiler
+still allows at most 1 MiB of application source including imports.
+The observer validates framing. The monitor uses bounded first-match lookup
+for tools and checks the complete request framing before application lookup.
 
 Path scratch starts at `0x80011000`, stack below the tools blob, seed text
 at `0x82000000`, records at `0x83000000`. Host and guest cells start at
@@ -93,8 +107,10 @@ At `0x80010000`, little-endian u64 cells give status (0 pending, 1 published,
 2 failed), address and byte length. The monitor writes status last and parks.
 Applications add width, declaration count, verdict and diagnostic. Success
 requires a positive declaration count, verdict 1 and diagnostic 0. Diagnostic
-994 denotes missing proof linkage; 996 denotes a failed RV64 translation
-check. Each 8-byte cell holds one 4- or 8-byte word. Check-only requires zero address, length and width with a positive count.
+977 denotes a disallowed contract header, 994 denotes missing proof linkage
+and 996 denotes a failed RV64 translation check. Each 8-byte cell holds one
+4- or 8-byte word. Check-only requires zero address, length and width with a
+positive count.
 Failure supplies no output. A timeout is not a rejection.
 
 The observer stops the VM, confirms it stopped, rereads the descriptor and

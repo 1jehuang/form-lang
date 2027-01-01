@@ -7,8 +7,8 @@ build [ReflectedSys.form](../FormLang/ReflectedSys.form) to fresh paths:
 
 ```sh
 ./form --check FormLang/SysRetire.form
-./form FormLang/ReflectedSys.form add.elf
-./form --kind form FormLang/ReflectedSys.form add.bin
+./form --kind elf FormLang/ReflectedSys.form add.elf
+./form --kind rows FormLang/ReflectedSys.form add.bin
 ```
 
 The program doubles r0 into r1. Before publication it checks three

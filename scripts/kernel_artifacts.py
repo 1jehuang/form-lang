@@ -36,7 +36,7 @@ def check_artifacts(directory: Path, sources: dict[str, Path]) -> None:
             if name not in LEAVES:
                 raise ValueError(f'unknown kernel leaf {name!r}')
             out = work / f'{i}.bin'
-            subprocess.run(['./form', '--kind', 'form', Path(source).absolute(), out], cwd=ROOT,
+            subprocess.run(['./form', '--kind', 'rows', Path(source).absolute(), out], cwd=ROOT,
                            check=True, stdout=subprocess.DEVNULL)
             images[name] = out.read_bytes()
         prove(work, images)

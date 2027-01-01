@@ -25,7 +25,7 @@ cat docs/note.txt
 write unit.form registers x result
 append unit.form result = x + x
 append unit.form theorem doubled : out1 = in0 + in0 by affine
-check unit.form
+check-rows unit.form
 sync
 exit
 ```
@@ -40,7 +40,7 @@ python3 -B scripts/xps/btrfs_session.py --check "$HOME/form-notes"
 python3 -B scripts/xps/btrfs_session.py "$HOME/form-notes"
 ```
 
-Try `cat docs/note.txt` and `check unit.form`. The guest runs the same Form
+Try `cat docs/note.txt` and `check-rows unit.form`. The guest runs the same Form
 compiler as the checked build. Expect `checked doubled by affine`, then
 type `exit`. A session with no edits reports
 `Unchanged` and leaves the saved file byte-identical. `help` lists the other

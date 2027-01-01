@@ -177,7 +177,8 @@ class NativeRelease(unittest.TestCase):
             self.assertIn('unregistered certificate', self.invoke(cmd, False).stderr)
         # Correct sum but strictly dominated by a single record.
         self.src.write_text(self.SOURCE.replace('P 2 0 1', 'A 2 1 2 0 1 1 2 0 1'))
-        self.invoke(['./form', '--kind', 'form', self.src, self.raw])
+        self.invoke(['./form', '--kind', 'form', self.src, self.raw], False)
+        self.invoke(['./form', '--kind', 'rows', self.src, self.raw])
         self.assertEqual(self.raw.read_bytes(), self.IMAGE * 2)
         for cmd in (build, publish, check):
             self.invoke(cmd, False)

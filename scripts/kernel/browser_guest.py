@@ -29,7 +29,7 @@ HOME = '''<!doctype html><html><head><title>Desktop</title></head>
 <p>To finish the session successfully, type <b>exit 0</b> in the first shell.</p>
 <p style="font-size:20px"><b>Try the installed tools</b></p>
 <p><a href="notes/tools.html" style="color:#00645e"><b>Tools &amp; limits</b></a>
-&nbsp; Edit a file, check a Form program and learn what persists.</p>
+&nbsp; Edit a file, check a Form component and learn what persists.</p>
 <p style="font-size:14px;color:#46617c">Tab selects a link. Enter opens it.
 Ctrl+[ goes back and Ctrl+] goes forward.</p></td></tr>
 </table></body></html>'''
@@ -44,7 +44,7 @@ TOOLS = '''<!doctype html><html><head><title>Tools</title></head>
 <table width="100%" cellspacing="0" cellpadding="6">
 <tr><td bgcolor="#e0ede9"><tt>nano hello.txt</tt></td><td>Ctrl+O, Enter saves. Ctrl+X exits.</td></tr>
 <tr><td bgcolor="#e0ede9"><tt>form --version</tt></td><td>Show the installed Form version.</td></tr>
-<tr><td bgcolor="#e0ede9"><tt>form --check /double.form</tt></td><td>Check two example proofs.</td></tr>
+<tr><td bgcolor="#e0ede9"><tt>form --check --kind rows /double.form</tt></td><td>Check two affine proofs.</td></tr>
 </table>
 <p style="font-size:20px"><b>Before you exit</b></p>
 <p>Home is temporary. With a volume, write files under <b>/persist</b> and

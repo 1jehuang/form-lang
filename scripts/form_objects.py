@@ -75,7 +75,7 @@ def checked_fixture(directory: Path, symbol: str, source: Path, *, base: int = 0
     text = with_image_claim(source.read_text(encoding='ascii'), image)
     with TemporaryDirectory(dir=directory) as tmp:
         linked = specialize(Path(tmp), symbol, text)
-        _checked(directory, f'{symbol}.bin', linked, 'ISA', '--kind', 'form')
+        _checked(directory, f'{symbol}.bin', linked, 'ISA', '--kind', 'rows')
         return checked_object(directory, symbol, linked, base=base)
 
 

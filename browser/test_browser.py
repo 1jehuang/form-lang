@@ -167,7 +167,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.browse(target, size="640x240")["title"], "Desktop")
         tools, image = self.frame("tab", "enter")
         self.assertEqual(tools["title"], "Tools")
-        self.assertIn("form --check /double.form", visible(tools))
+        self.assertIn("form --check --kind rows /double.form", visible(tools))
         self.assertIn("../index.html", [n["href"] for n in tools["nodes"]])
         self.check_header(tools, image, (0, 100, 94))
         self.assertEqual(self.browse("tab", "enter", "tab", "enter")["title"], "Desktop")

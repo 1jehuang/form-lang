@@ -1,6 +1,6 @@
 # Clear invocation-private words
 
-On Linux x86-64, `./form --check FormLang/KernelReset.form` checks the
+On Linux x86-64, `./form --check --kind rows FormLang/KernelReset.form` checks the
 [decoded reset contract](../../docs/FORM-MATH.md#reset-a-range-of-words)
 with the pinned compiler alone. The following checks add independent
 references and native execution. They require project Lean/Lake, Bash,

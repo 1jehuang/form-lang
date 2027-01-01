@@ -1,10 +1,32 @@
 # Programs and proofs in Form
 
-From a trusted Linux x86-64 checkout, `./form FILE.form OUT.elf` checks
-all declarations before writing a bare-metal RV64 image. Use a fresh output
-name. `./form --check FILE.form` requires declarations and writes no binary.
-Declaration-only libraries are unchanged. In this checkout every ordinary mode,
-including checking and proof export, requires a link to executable input:
+From a trusted Linux x86-64 checkout, `./form FILE.form OUT.bin` writes a
+**verified Form ISA program**. `--kind form` requests the same operation.
+`./form --check FILE.form` checks without writing the program. For register
+and Sys code, all three commands require one of two kinds of evidence:
+
+1. [Name a Form ISA contract](#name-a-form-isa-contract). Form selects
+   the registered proof for the complete packed bytes and checks it.
+2. [Specify the entire state transition](#executable-semantics). Supply an
+   axiom-free `Returns`, `Finishes`, `Within` or `Satisfies` theorem about
+   `@image` under the pinned Form semantics. Choose `Within` for an upper
+   bound or `Satisfies` for an exact price. Termination or a derived bill
+   alone does not promise an independent budget or optimality.
+
+Every supplied proof must check, even with a header. There is no fallback
+from a failed contract to a weaker proof. Neither `--unverified` nor a
+matching reference file can admit a program. A rejected edit leaves the
+last output intact. Declaration-only libraries need no executable proof.
+Systems use [architecture 2](#checking-a-system-against-an-architecture)
+with explicit trust confined to separate modules.
+
+### Component checks
+
+An intermediate representation can be useful before there is a complete
+program. `--check --kind rows` checks a component and `--kind rows` outputs
+its instructions. The encoding is the same, but a component receipt is
+**not** a verified program. The following links suffice for intermediate
+rows, explicit translation targets and proof exports:
 
 * For systems, use [architecture 2](#checking-a-system-against-an-architecture)
   with explicit trust confined to separate modules.
@@ -21,12 +43,13 @@ including checking and proof export, requires a link to executable input:
   transparent lets there. The ordinary term kernel checks the proof.
   `@source`, `@payload` and unrelated theorems do not qualify.
 
-For development only, append `--unverified` to waive missing linkage for
-one invocation. All supplied proofs still run. The [translation checks](FORM-HOST.md#checking-emitted-code)
-cover default scalar RV64 ELF and direct x86-64 objects, not all generated
-machine code. `--unverified` also opts out of the RV64 check.
+For component development, append `--unverified` to waive missing linkage
+for one invocation. All supplied proofs still run. The [translation checks](FORM-HOST.md#checking-emitted-code)
+cover explicit scalar RV64 ELF (`--kind elf`) and direct x86-64 objects, not
+all generated machine code.
+`--unverified` also opts out of the RV64 check.
 
-These are **build** rules. For [release](RUNTIME-RELEASE.md#one-decision-about-final-bytes),
+These source checks alone do not grant [release](RUNTIME-RELEASE.md#one-decision-about-final-bytes).
 Native and Assembly use the same proof requirements on the final artifact.
 Neither inline instructions nor an explicitly trusted machine interface
 exempt any part of the reviewed boundary. [Compare a Sys ADD with its
@@ -46,9 +69,44 @@ changed imports and preserved output on failure.
 [resource limits](FORM-KERNEL.md#per-declaration-budget). It does not
 prove a statement false.
 
+## Name a Form ISA contract
+
+Here is all of [add.form](../examples/add.form):
+
+```text
+implements "form-isa/add-u64/v1"
+registers x y sum
+sum = x + y
+```
+
+Put `implements "KEY"` (double quotes) on the first non-import
+line of the root file, never in an imported module. Blank lines, `#` comments
+and CRLF are fine. The header is not part of the program text quoted by
+`@source`. Use a registered `form-isa/` key with either registers or Sys
+(here `P 2 0 1` in place of the last two lines).
+
+```sh
+./form --check examples/add.form
+./form examples/add.form out.bin
+./form --cost examples/add.form
+./form --model examples/add.form
+```
+
+Each command requires a checked proof for the **whole packed Form ISA
+image** under the named contract. Here only r2 changes, to r0 + r1 modulo
+2^64, for one executed ADD and 32 bytes. Changing `x + y` to `x + x` fails
+even at the same price. Form also checks every local theorem you supply.
+See [from source to certificate](RUNTIME-RELEASE.md#from-source-to-certificate)
+for the required checkout files and how Form selects the proof.
+
+`./form --kind form examples/add.form out.bin` is the explicit spelling of
+the same build. The header never selects ELF or another target. It rejects
+`--kind elf`, `--kind rows`, `--kind serialized`, `--object`, `--unverified`, `--eval`,
+`--proof-frame` and `--bare-request`.
+
 ## Registers
 
-Save this as `sum.form` and run `./form --check sum.form`:
+Save this as `sum.form` and run `./form --check --kind rows sum.form`:
 
 ```text
 registers x y result
@@ -250,7 +308,7 @@ reduce the real walk to the claimed result. It is not an oracle.
   word loads or stores. These are Form counts, **not** CPU instructions or
   cycles; see [native transfer](MACHINE-PROOFS.md#costed-program-transfer).
 
-For ordinary admission, import the corresponding module first, directly or
+For these local `@image` proofs, import the corresponding module first, directly or
 through a module that imports it first. Imports are sibling files. Define
 the result or specification **after** that dependency and before the theorem.
 Use the literal type in the table. The first quote must be this `@image`, not an
@@ -1189,7 +1247,7 @@ values = values + bias
 ```
 
 This adds five to words 16–19. Compile the [loop example](../examples/simd.form)
-with `./form examples/simd.form simd.elf --unverified`. It has no declarations to check.
+with `./form --kind elf examples/simd.form simd.elf --unverified`. It has no declarations to check.
 Running the ELF requires a V-enabled target. See [operators and memory checks](FORM-COMPILER.md#integer-simd).
 
 ## Choose a proof
@@ -1816,7 +1874,7 @@ reference bytes is not independent proof checking.
 Only a root with a program can quote its normalized source (`@source`),
 Form ISA fields including padding (`@image`) and RV64 payload bytes
 (`@payload`). Libraries can take these values as parameters. Try the
-[operand swap](../README.md#quickstart), then `./form FormLang/ReflectedCopy.form copy.elf`.
+[operand swap](../README.md#quickstart), then `./form --kind elf FormLang/ReflectedCopy.form copy.elf`.
 The [copy proof](FORM-COMPILER.md#image-reflection) checks two rows and
 12 bytes including ECALL. The [Sys ADD](FORM-ELF.md#checked-sys-add) rules
 out a shift despite identical results and instruction counts.

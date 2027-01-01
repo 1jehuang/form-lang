@@ -56,7 +56,7 @@ def test(root, work):
     fixture = modules / 'CopyMatrix.form'
     fixture.write_text(source)
     elf = work / 'copy.elf'
-    run(fixture, elf)
+    run('--kind', 'elf', fixture, elf)
     image = elf.read_bytes()
     payload = image[0x5000:]
     require(image.startswith(b'\x7fELF') and payload == bytes.fromhex('93030000 33837200 73000000'),
@@ -64,7 +64,7 @@ def test(root, work):
     require(source.count('\ndst = src\n') == 1, 'missing copy operation')
     fixture.write_text(source.replace('\ndst = src\n', '\ndst = dst\n'))
     bad = work / 'bad.elf'
-    error = run(fixture, bad, reject=True)
+    error = run('--kind', 'elf', fixture, bad, reject=True)
     require(b'reflected_copy_image failed type checking' in error, error[-800:])
     require(not bad.exists(), 'published changed source')
 

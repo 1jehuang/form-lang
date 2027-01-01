@@ -9,4 +9,4 @@ if [ "${1-}" = --unverified ]; then seed=4; fi
 if [ "$#" = "$seed" ]; then
     exec python3 "$here/native-build.py" --kind form "$@"
 fi
-exec "$here/../form" --kind form "$@"
+exec "$here/../form" --kind rows "$@"

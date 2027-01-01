@@ -10,7 +10,7 @@ python3 -B scripts/kernel/niri_desktop.py
 ```
 
 The GTK window shows a **live guest**, not a recording. Wait for the Foot prompt
-below Waybar. Try `form --check /double.form` (two affine proofs), `ls`, or
+below Waybar. Try `form --check --kind rows /double.form` (two affine proofs), `ls`, or
 `nano hello.txt`. In Nano, **Ctrl+O**, **Enter** writes and **Ctrl+X** exits.
 The first terminal owns the session. Type `exit 0` there to shut down cleanly.
 Closing the viewer also ends the session, including any unsaved editor buffers.
@@ -238,7 +238,7 @@ Insert a new first line starting with `# `, for example `# local edit`. Press
 ```sh
 git status --short
 git diff -- double.form
-form --check double.form
+form --check --kind rows double.form
 git add double.form
 git commit -m edited
 save
@@ -254,7 +254,7 @@ python3 -B scripts/kernel/niri_desktop.py --volume "$work"
 ```
 
 In Foot, `git status --short` should be empty. Run `git log --oneline`,
-`git cat-file blob HEAD:double.form` and `form --check double.form` to
+`git cat-file blob HEAD:double.form` and `form --check --kind rows double.form` to
 inspect the history, committed edit and working file.
 
 ## Preview a saved file in another terminal
@@ -270,7 +270,7 @@ copy in that guest and check it:
 
 ```sh
 curl -q -fsS --max-time 3 http://127.0.0.1:8080/double.form -o /tmp/read.form &&
-  form --check /tmp/read.form
+  form --check --kind rows /tmp/read.form
 ```
 
 Edit and write `double.form`, then repeat the fetch. Each GET reopens the
@@ -361,8 +361,8 @@ pages and return to the first page with **Left**. Only this synthetic
 test records a private guest PTY to verify the navigation sequence.
 The viewer does not start a recording when launched normally. It commits a copy
 of `double.form`, inserts a random color comment in Nano, checks the modified
-status, renders the color from `git diff`, checks the program and commits the
-edit. A cold GUI boot must find both commits on `main`, the guest identity
+status, renders the color from `git diff`, checks both affine proofs and commits
+the edit. A cold GUI boot must find both commits on `main`, the guest identity
 and a clean tree, check the working file, render the color from the committed
 blob without retyping it and return the typed exit status. Another Foot
 fetches the working file over guest loopback, compares the exact blob ID

@@ -38,7 +38,8 @@ if [[ ! -d /persist/project ]]; then
     changed=1
 fi
 cd /persist/project
-help='ls [path], cat path, write path text, append path text, check path.form, mkdir path, rm path, rmdir path, sync, exit'
+help='ls [path], cat path, write path text, append path text, mkdir path, rm path
+rmdir path, check path.form, check-rows path.form, sync, exit'
 printf 'Form /persist/project\n%s\nOnly exit saves. Ctrl-C discards this session.\n' "$help"
 while :; do
     printf '\036'
@@ -59,9 +60,13 @@ while :; do
         case "$op" in
             ls) ls -1 -- "$path" || : ;;
             cat) cat -- "$path" || : ;;
-            check)
+            check|check-rows)
                 if [[ $path == *.form && -f $path && ! -L $path ]]; then
-                    form --check "$path" || printf 'Form check failed.\n'
+                    if [[ $op == check-rows ]]; then
+                        form --check --kind rows "$path"
+                    else
+                        form --check "$path"
+                    fi || printf 'Form check failed.\n'
                 else
                     printf 'Choose a regular .form file.\n'
                 fi ;;

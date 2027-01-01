@@ -102,7 +102,7 @@ def exercise(m):
     initial = _wait(m, _visible, 'no Foot prompt')
     # Shift and release, punctuation, a file, and the terminal's own TERM.
     _line(m, 'echo Xkb9:$TERM >result')
-    _line(m, 'form --check /demo.form >/dev/null && echo checked >>result')
+    _line(m, 'form --check --kind rows /demo.form >/dev/null && echo checked >>result')
     _line(m, 'git config user.email >>result')
     # Require Bash printf -> Foot SGR truecolor -> Wayland shm -> GOP. Plain
     # input echo, a stale prompt and a cursor-only repaint cannot satisfy this.

@@ -143,7 +143,7 @@ class LiveDesktop(unittest.TestCase):
 
         def commit(text, subject):
             return f'''printf '%s' '{text}' >desk.form
-form --check desk.form
+form --check --kind rows desk.form
 git add desk.form
 git commit -q -m {subject}
 git log -1 --format=%H
@@ -181,7 +181,7 @@ fetch next.form
 mv next.form desk.form
 fetch desk.form
 echo unsaved >draft
-if failure=$(form --check desk.form 2>&1); then exit 41; else rc=$?; fi
+if failure=$(form --check --kind rows desk.form 2>&1); then exit 41; else rc=$?; fi
 [[ -s draft && $(</persist/progress) == unsaved && $rc == 1 && $failure == 'theorem checkpoint failed' ]]
 exit 23
 ''', 23)
@@ -207,7 +207,7 @@ git log --format='%H %s'
 git cat-file blob HEAD^:desk.form
 git cat-file blob HEAD:desk.form
 cat desk.form
-form --check desk.form
+form --check --kind rows desk.form
 ''' + preview + 'exit 24\n'
         self.assertEqual(boot(cold, 24), f'{tag}\n{second[1]} edited\n{first[1]} initial\n'
                          + base + edit + edit + checked + edit + ok)
@@ -325,7 +325,7 @@ form --check desk.form
             # A fresh boot and image. No command contains the saved color.
             check('cold branch, history and clean tree',
                   r'''[[ $(git branch --show-current) == main && $(git log --format=%s) == $'edited\ninitial' ]]'''
-                  ' && state=$(git status --porcelain) && [[ -z $state ]] && form --check double.form')
+                  ' && state=$(git status --porcelain) && [[ -z $state ]] && form --check --kind rows double.form')
             check('interactive log and guest-local author and committer',
                   "git log --oneline && [[ $(git log -1 --format='%an:%ae:%cn:%ce') == "
                   "'Form Offline:offline@localhost:Form Offline:offline@localhost' ]]")
@@ -343,7 +343,7 @@ form --check desk.form
             get = f"curl -q -fsS --noproxy '*' --max-time 3 {url}"
             check('cold HTTP copy matches HEAD and checks in Form',
                   get + ' -o /tmp/read.form && oid=$(git hash-object /tmp/read.form) && '
-                  '[[ $oid == $(git rev-parse HEAD:double.form) ]] && form --check /tmp/read.form')
+                  '[[ $oid == $(git rev-parse HEAD:double.form) ]] && form --check --kind rows /tmp/read.form')
             keys('alt+1')
             wait_for('back to preview server', visible(saved))
             keys('ctrl+c')
@@ -399,7 +399,8 @@ form --check desk.form
         enter("[[ $(git status --porcelain) == ' M double.form' ]] && "
               "rgb=$(git diff -- double.form | sed -n 's/^+# //p') && " + paint)
         wait_for('unstaged edit and color from git diff', visible(saved))
-        check('commit the checked edit', 'form --check double.form && git add double.form && git commit -m edited')
+        check('commit the checked edit',
+              'form --check --kind rows double.form && git add double.form && git commit -m edited')
         keys('alt+b')
         home = header((24, 55, 86))
         wait_for('split help viewer', lambda s: home(s) and visible(saved)(s))
@@ -452,7 +453,7 @@ form --check desk.form
         wait_for('workspace two', lambda s: not visible(saved)(s))
         keys('alt+Return')
         wait_for('second terminal', terminal)
-        check('Form checker', 'form --check /double.form')
+        check('Form checker', 'form --check --kind rows /double.form')
         # Stock interactive Lynx in Foot, not a screenshot of a printed URL.
         # Observe only this test PTY inside the disposable guest. Create both
         # pages before recording, so the typed commands cannot satisfy the test.

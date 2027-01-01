@@ -19,7 +19,9 @@ python3 -B scripts/check-kernel-head.py "$work/form.isa" bootstrap/term.form
 python3 -B scripts/test-kernel-head.py
 python3 -B scripts/test-form-head.py
 python3 -B scripts/test-form-diagnostics.py
+python3 -B scripts/test-verified-default.py
 python3 -B scripts/test-program-bounds.py
+python3 -B scripts/test-source-contract.py
 python3 -B scripts/test-architecture-invariant.py ./form
 python3 -B scripts/test-architecture-compose.py ./form
 python3 -B scripts/test-architecture-resources.py ./form

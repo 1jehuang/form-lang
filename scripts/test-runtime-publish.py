@@ -21,7 +21,7 @@ class Publish(unittest.TestCase):
             assembly, image, dst = (Path(d) / name for name in ('add.form', 'sum.bin', 'out.zip'))
             assembly.write_text('A 1 1 2 0 1\ntheorem sum : out2 = in0 + in1 by affine\n')
             native = ROOT / 'examples/image.form'
-            subprocess.run(['./form', '--kind', 'form', native, image], cwd=ROOT, check=True)
+            subprocess.run(['./form', '--kind', 'rows', native, image], cwd=ROOT, check=True)
             checked = subprocess.run(['./form', '--check-release', image, '--spec', 'form-isa/add-u64/v1'],
                                      cwd=ROOT, env={}, capture_output=True, text=True, check=True)
             self.assertIn('checked sealedImage by term', checked.stdout.splitlines())

@@ -26,7 +26,7 @@ text = with_image_claim(source.read_text('ascii'), (directory / 'guest.bin').rea
 with (directory / 'handler.form').open('x', encoding='ascii') as out:
     out.write(text)
 PY
-./form --kind form --reference "$d/guest.bin" "$d/handler.form" "$d/handler.bin"
+./form --kind rows --reference "$d/guest.bin" "$d/handler.form" "$d/handler.bin"
 python3 -B scripts/bootstrap-rebuild.py --text "$d/compiler/compiler3.bin" "$d/handler.txt" "$d/legacy.bin"
 cmp "$d/handler.bin" "$d/legacy.bin"
 "${gate[@]}" check "$d/handler.bin"

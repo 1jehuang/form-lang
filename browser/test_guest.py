@@ -50,7 +50,7 @@ class BrowserGuestTest(unittest.TestCase):
                                       "--chdir", "/"], timeout=15)
             page = json.loads(native)
             self.assertEqual(page["title"], "Tools")
-            self.assertIn("form --check /double.form", " ".join(d["text"] for d in page["draws"]))
+            self.assertIn("form --check --kind rows /double.form", " ".join(d["text"] for d in page["draws"]))
             guest = self.dump(work, [boot.KERNEL, "--kvm", "--memory", "384", "--tasks", "8",
                                      "--wall-ms", "30000", "--output-bytes", "1048576",
                                      "--initramfs", image], timeout=40)

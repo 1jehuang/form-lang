@@ -84,7 +84,7 @@ def main() -> None:
         for name in names:
             source = FORM_DIR / f'Kernel{name.capitalize()}.form'
             out = Path(tmp) / f'{name}.bin'
-            subprocess.run(['./form', '--kind', 'form', source, out], cwd=ROOT, check=True,
+            subprocess.run(['./form', '--kind', 'rows', source, out], cwd=ROOT, check=True,
                            stdout=subprocess.DEVNULL)
             images[name] = out.read_bytes()
         if '--mutate' in sys.argv and 'ready' in images:

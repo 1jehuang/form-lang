@@ -2834,7 +2834,7 @@ supervisor. To check another small leaf:
 
 ```sh
 d=$(mktemp -d)
-./form --kind form examples/double.form "$d/double.rows"
+./form --kind rows examples/double.form "$d/double.rows"
 ./form --object double --return 2 examples/double.form "$d/double.o"
 bash scripts/kernel/machine/check.sh ./form object "$d/double.rows" "$d/double.o" double 0 2
 python3 -B scripts/kernel/test_object_bytes.py -v
@@ -2922,7 +2922,7 @@ target checks, not code executed by the x86-64 supervisor. For one example:
 ./form --check scripts/kernel/machine/MonitorExecution.form
 ./form --check scripts/kernel/machine/MonitorFile.form
 d=$(mktemp -d)
-./form --kind form FormLang/KernelReset.form "$d/reset.rows"
+./form --kind rows FormLang/KernelReset.form "$d/reset.rows"
 ./form --kind elf FormLang/KernelReset.form "$d/reset.elf"
 bash scripts/kernel/machine/check.sh ./form rv64 "$d/reset.rows" "$d/reset.elf"
 python3 -B scripts/kernel/test_rv_bytes.py -v
@@ -3104,8 +3104,8 @@ lake build FormLang.Machine.LiveImage FormLang.Machine.ExecProof \
 lake env lean scripts/kernel/MachineAudit.lean
 
 d=$(mktemp -d)
-./form --kind form examples/double.form "$d/double.rows"
-./form examples/double.form "$d/double.elf"
+./form --kind rows examples/double.form "$d/double.rows"
+./form --kind elf examples/double.form "$d/double.elf"
 ./form --object double --return 2 examples/double.form "$d/double.o"
 lake env lean --run scripts/MachineCode.lean \
   rv64 "$d/double.rows" "$d/double.elf" \

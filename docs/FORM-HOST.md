@@ -28,8 +28,10 @@ empty `PATH`.
 
 ### Fresh checks and the local cache
 
-A plain `./form --check` can reuse a successful report in `.form-cache/`
-under the working directory. A hit requires the same host file identity
+A plain `./form --check` on a declaration library can reuse a successful
+report in `.form-cache/` under the working directory. Executable programs,
+named contracts and architecture checks do not use a cached verdict. A
+library hit requires the same host file identity
 and byte-for-byte equality of the resolved source closure. This detects
 stale imports, **not** a deliberately edited report. Treat the cache like
 local build output. To avoid using an existing cache, start in a fresh
@@ -38,7 +40,7 @@ private directory and pass absolute paths to the trusted compiler and root:
 ```sh
 root=$PWD
 work=$(mktemp -d)
-(cd "$work" && PATH='' "$root/form" --check "$root/FormLang/BoundLoop.form")
+(cd "$work" && PATH='' "$root/form" --check "$root/FormLang/PrimeFetchA.form")
 ```
 
 Ordinary compilation, `--cost`, `--proof-frame` and `--audit` do not use a
@@ -74,7 +76,9 @@ Row `015` of `bootstrap/host.txt` defines `./form --version`:
 Form 0.8.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
 ```
 
-Form 0.8.0 requires [explicit external contracts](FORM-LANGUAGE.md#external-contracts-v2)
+Form 0.8.0 changes the ordinary build from RV64 ELF to verified Form ISA.
+For the former target pass `--kind elf`. Use `--kind rows` for intermediate
+instructions, not a verified program. It also requires [explicit external contracts](FORM-LANGUAGE.md#external-contracts-v2)
 for raw entries in `architecture 2`. It keeps 0.7.0's `--model`,
 `--assembly-set` and mandatory v2 peer checks.
 The checkout accepts [bounded program contracts](FORM-LANGUAGE.md#set-one-budget-for-different-paths)
@@ -124,20 +128,25 @@ parent for the destination. Only after two archives match does it retain
 | Command | Result |
 | --- | --- |
 | `./form --cost FormLang/ResultLoop.form` | Check proofs and print [work without execution](#inspect-work-without-running-a-program). |
-| `./form --check examples/image.form` | Check declarations without writing a file. Fails on an empty proof job list. |
+| `./form --check examples/add.form` | Check the named contract against the compiled bytes without writing an image. |
+| `./form examples/add.form add.bin` | Verified Form ISA, four little-endian u64 fields per instruction. Same as `--kind form`. |
+| `./form --build examples/add.form add.zip` | Certify the compiled bytes with the selected proof. Requires the [pinned seed](RUNTIME-RELEASE.md#from-source-to-certificate). |
+| `./form --check --kind rows examples/image.form` | Check individual component claims without writing a file. |
 | `./form --filter FormLang/DiagramRender.form examples/mermaid/tiny.mmd` | Write checked raw bytes to stdout (full checkout). See [byte filters](#checked-byte-filters). |
-| `./form examples/double.form double.elf` | Bare-metal RV64 ELF, not a Linux program. Same as `--kind elf`. |
-| `./form --kind form examples/double.form double.bin` | Four little-endian u64 fields per Form instruction. |
+| `./form --kind elf examples/double.form double.elf` | Bare-metal RV64 ELF, not a Linux program. |
+| `./form --kind rows examples/double.form double.bin` | Intermediate Form ISA records, not a program receipt. |
 | `./form --kind serialized examples/double.form double.ser` | Serialized Sys statement. |
 | `./form --assembly scripts/kernel/Pages.form Pages.s` | Emit x86-64 SysV assembly after checking the module and its architecture (full checkout). |
 | `./form --proof-frame scripts/kernel/Pages.form Pages.bin` | Export the checked term actions for independent replay, not an executable (full checkout). |
 | `./form --rebuild form.next --reference form` | Rebuild the Linux host and require byte equality before replacing `form.next`. |
 
-All ordinary modes require [proof linkage](FORM-LANGUAGE.md)
-for executable input: a strict v2 system, an affine result check, a
-whole-ISA image theorem or a [full-state proof, with optional exact or bounded cost](FORM-LANGUAGE.md#executable-semantics).
-Declaration libraries need no such link. This is
-not a general guarantee about emitted code or external assemblers.
+For register and Sys programs the ordinary build, `--kind form` and `--check`
+require a [named contract](FORM-LANGUAGE.md#name-a-form-isa-contract) or an
+axiom-free [full-state proof](FORM-LANGUAGE.md#executable-semantics) about
+this build's instructions. An affine result or image equality suffices for
+some [component checks](FORM-LANGUAGE.md#component-checks), not a program.
+The filename extension of the output never selects a target. Declaration
+libraries need no implementation link.
 
 [Architecture checks](FORM-LANGUAGE.md#checking-a-system-against-an-architecture)
 run automatically on `system implements Model` for `--check`, `--proof-frame`,
@@ -152,8 +161,9 @@ marker, stale import or downgrade to v1 stops the build. The
 [kit example](FORM-KIT.md#require-an-architecture-check) shows how a changed
 load fails even after its source and profile hashes are updated.
 
-For development, append `--unverified` to allow unlinked input for one
-invocation. This also opts out of the RV64 translation check below.
+For component development, append `--unverified` to allow unlinked input for
+one invocation. This cannot admit a program or a source contract. In an
+explicit ELF build it also opts out of the RV64 translation check below.
 Plain systems and `architecture 1` require the flag. For v1 use
 an unprefixed digest if pinning. The option cannot accompany a `2:` pin,
 weaken v2, bypass supplied proofs or remove the declaration requirement
@@ -350,7 +360,7 @@ A proof about Form instructions does not by itself cover the bytes a CPU
 will fetch. After ordinary admission, the host checks two kinds of pending
 binary **before** it can replace the destination:
 
-* For a default RV64 ELF, [the scalar validator](../bootstrap/compile.form)
+* For `--kind elf`, [the scalar validator](../bootstrap/compile.form)
   reads the ISA used by the proof checker. It checks the pinned ELF header,
   entry and trap templates, load sizes, padding and the complete instruction
   stream through the final ECALL. It checks literal expansion, register
@@ -362,11 +372,13 @@ binary **before** it can replace the destination:
   return values, sections and symbol information against those inputs. It
   runs even with `--unverified`.
 
-Missing linkage (994), RV64 disagreement (996) and x86-64 disagreement (998)
-are distinct failures. In the checkout, run the admission and fault tests:
+Missing component linkage (994), missing whole-program proof (999), RV64
+disagreement (996) and x86-64 disagreement (998) are distinct failures.
+In the checkout, run the admission and fault tests:
 
 ```sh
 python3 scripts/test-verified-default.py
+python3 scripts/test-source-contract.py
 python3 scripts/test-form-diagnostics.py
 python3 scripts/test-program.py
 python3 scripts/test-program-bounds.py
@@ -662,8 +674,9 @@ PATH='' ./form --package kit.sha256 form-linux-x86_64.tar.gz
    the typed `RApproval` for each other registered architecture and runtime
    setting. A type-correct policy module paired with the wrong architecture
    fails here. This checks policy bindings, not a certificate for a new
-   candidate. The runner bootstraps, audits with `form3` and checks
-   `examples/mixed.form` with an empty environment. Child completion, modes and cleanup must pass
+   candidate. The runner bootstraps, audits with `form3` and uses that same
+   compiler to check the component `examples/mixed.form` and the named
+   program `examples/add.form` with an empty environment. Child completion, modes and cleanup must pass
    before exclusive publication. This reader is not for arbitrary archives.
 
 Use a trusted, executable output filesystem, procfs, fork/exec, open standard

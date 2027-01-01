@@ -59,7 +59,7 @@ def snapshot(commit):
                  ('form', 'compiler', 'native', 'replay', 'stage2'))
     files.update(f'bootstrap/zero/{name}.{ext}' for name in ('virt', 'monitor')
                  for ext in ('hex', 'S'))
-    files.update(f'examples/{name}.form' for name in ('double', 'image', 'mixed', 'simd'))
+    files.update(f'examples/{name}.form' for name in ('add', 'double', 'image', 'mixed', 'simd'))
     for path in git('ls-tree', '-rz', '--name-only', commit, '--', 'FormLang').split(b'\0'):
         if re.fullmatch(rb'FormLang/[^/]+\.form', path):
             if not re.fullmatch(rb'FormLang/[A-Za-z_][A-Za-z0-9_]*\.form', path):
@@ -326,7 +326,7 @@ def model_control(work, kit):
                 raise AssertionError((root, name))
     source = 'examples/double.form'
     image = work/'double.bin'
-    run(kit, '--kind', 'form', source, image)
+    run(kit, '--kind', 'rows', source, image)
     rows = [line for line in run(kit, '--model', source).splitlines() if line.startswith('pc=')]
     words = list(struct.iter_unpack('<4Q', image.read_bytes()))
     if not words or len(words) != len(rows):
@@ -475,7 +475,7 @@ def reset_control(kit):
     # Both faults leave every instruction and row theorem untouched. Check
     # the statements against the actual proofs in a private extracted copy.
     root = 'FormLang/KernelReset.form'
-    log = run(kit, '--check', root)
+    log = run(kit, '--check', '--kind', 'rows', root)
     if log.splitlines().count('checked reset_contract by term') != 1:
         raise AssertionError('missing checked reset contract')
     for module, old, new, failed in [
@@ -487,7 +487,7 @@ def reset_control(kit):
             raise AssertionError(f'missing reset mutation: {old}')
         try:
             path.write_text(text.replace(old, new), encoding='ascii')
-            run(kit, '--check', root, error=f'{failed} failed type checking')
+            run(kit, '--check', '--kind', 'rows', root, error=f'{failed} failed type checking')
         finally:
             path.write_text(text, encoding='ascii')
     print('PASS reset contract, missing final test charge and inclusive end rejected', flush=True)
@@ -588,8 +588,8 @@ def release_control(work, kit):
     run(kit, '--check', 'FormLang/SysRelease.form')
     asm = work/'asm.form'
     asm.write_text('A 1 1 2 0 1\ntheorem sum : out2 = in0 + in1 by affine\n')
-    run(kit, '--kind', 'form', 'examples/image.form', work/'native.bin')
-    run(kit, '--kind', 'form', asm, work/'asm.bin')
+    run(kit, '--kind', 'rows', 'examples/image.form', work/'native.bin')
+    run(kit, '--kind', 'rows', asm, work/'asm.bin')
     if (work/'native.bin').read_bytes() != (work/'asm.bin').read_bytes():
         raise AssertionError('portable ADD images differ')
 
@@ -616,6 +616,13 @@ def add_control(work, kit):
     args = ['--spec', spec, '--certificate', cert]
     built, replay = work/'add.zip', work/'replay.zip'
     # The kit ships the compiler sources, not bootstrap/native.elf.
+    # Neither normal admission nor the verified ISA build needs that seed.
+    candidate = work/'add.bin'
+    run(kit, '--check', 'examples/image.form', error='missing implementation proof for whole program')
+    run(kit, '--check', 'examples/add.form')
+    run(kit, 'examples/add.form', candidate, '--reference', work/'native.bin')
+    if candidate.read_bytes() != struct.pack('<4Q', 1, 2, 0, 1):
+        raise AssertionError('wrong standalone Form ISA program')
     outputs = work/'compilers'
     run(kit, '--bootstrap', outputs)
     # Keep the extracted tree's cleanup allowlist in sync with --bootstrap.
@@ -647,12 +654,15 @@ def add_control(work, kit):
                 or b'RImplements addArch sealedBytes' not in archive.read('FormLang/Witness.form')
                 or manifest['trusted_axioms'] != [] or manifest['sha256'] != sha256(image).hexdigest()):
             raise AssertionError('wrong wrapping ADD artifact or certificate')
-    candidate = work/'add.bin'
-    candidate.write_bytes(image)
+    if candidate.read_bytes() != image:
+        raise AssertionError('verified program and seeded build differ')
     run(kit, '--publish', candidate, replay, *args)
     expected = built.read_bytes()
     if replay.read_bytes() != expected:
         raise AssertionError('ADD replay differs from source build')
+    run(kit, '--build', 'examples/add.form', replay, '--rv64-seed', outputs/'native3.elf')
+    if replay.read_bytes() != expected:
+        raise AssertionError('source contract and explicit certificate differ')
     for offset in (0, 8, 16, 24):
         changed = bytearray(image)
         changed[offset] ^= 1

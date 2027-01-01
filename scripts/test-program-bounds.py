@@ -27,7 +27,7 @@ def test(work, compiler, name):
         assert int(rows[0]) == len(rows) - 1
         image = b''.join(struct.pack('<4Q', *map(int, row.split())) for row in rows[1:])
 
-    def exercise(text, reject=None, check_reject=None):
+    def exercise(text, reject=None):
         source.write_text(text)
         modes = [['--kind', 'form', source, output], ['--check', source]]
         if name in ('BoundBranch', 'BoundVector'):
@@ -36,9 +36,8 @@ def test(work, compiler, name):
             before = output.read_bytes() if output.exists() else None
             p = subprocess.run([compiler, *args], cwd=work, capture_output=True, text=True, timeout=60)
             log = p.stdout + p.stderr
-            expected = check_reject if args[0] == '--check' and check_reject else reject
-            if expected:
-                assert p.returncode == 1 and expected in log, (args, expected, log[-500:])
+            if reject:
+                assert p.returncode == 1 and reject in log, (args, reject, log[-500:])
                 assert output.read_bytes() == before, args
                 continue
             assert p.returncode == 0, (args, log[-500:])
@@ -68,10 +67,8 @@ def test(work, compiler, name):
         exercise(replace(original, 'mk five', 'mk four'), WRONG)
         exercise(replace(original, 'zero three zero', 'zero two zero'), WRONG)
         exercise(replace(original, '0 0 0 0', '0 0 1 0'), WRONG)
-        # The compact backend reaches the proof. The default lowering
-        # rejects this subword instruction before the proof is checked.
-        exercise(replace(original, '0 0 0 0', '8 0 0 1'), WRONG,
-                 check_reject='native compiler rejected program')
+        # --check must check the same subword image, not try an ELF lowering.
+        exercise(replace(original, '0 0 0 0', '8 0 0 1'), WRONG)
         # A bad interpreter must fail the soundness proof itself.
         model = work / 'ProgramResult.form'
         model.write_text(replace(model.read_text(), '(beq pc (prLen p)) (prGo pc s c0) prStuck',

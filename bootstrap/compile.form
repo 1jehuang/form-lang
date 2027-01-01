@@ -1,12 +1,17 @@
 # Hosted build of one immutable module closure. See driver.form for device IDs.
 # Request 70 path, 71 kind (1 ELF, 2 ISA, 3 serialized, 4 check,
 # 5 check sealed imports.form snapshot from 400000 up to [78] exclusive,
-# 6..9 export closure for a bare request of kind 1..4, 10 system assembly).
+# 6..9 export closure for a bare request of kind 1..4, 10 system assembly,
+# 12 proof frame).
 # A nonzero [79] requests a regular audit root, with per-job reporting off.
 # Only contract.form sets up [131] and the pinned seed for --build.
 # [993] = 1 explicitly permits a missing linkage, not a failed checker.
 # Result 72 buffer, 73 length in bytes, 74 width, 75 diagnostic (0 success).
 # Also return 76 ISA word count and 77 Sys length for the bootstrap checks.
+# A source contract returns 975 (pending), NEVER success. Only the hosted
+# driver and --build can finish that job by applying slot 39 to these bytes.
+# 7792: 0 component, 1 report or sealed build, 2 whole program/check.
+# 7793..4 delimit the optional header in the resolver snapshot.
 registers path name p q ch stem ext free left n w base serial start last limit code kind image dst i budget bound
 
 [72] = 2800000
@@ -14,6 +19,7 @@ registers path name p q ch stem ext free left n w base serial start last limit c
 [74] = 8
 [75] = 21
 [76] = 0
+[7793] = 0
 [14419] = 0
 [77] = 0
 [8500000] = 0
@@ -239,9 +245,93 @@ resolved:
 if w < 2 goto halt
 if w > budget + 2 goto halt
 if [serial + w - 1] != 0 goto halt
+# Recognize implements "form-isa/..." only as the first local line. The
+# resolver already stripped comments and joined declaration continuations.
+# Do not move a single byte of the source or its diagnostic sidecar.
+if kind == 5 goto expansion
+p = serial
+skip_imports:
+if p >= serial + w goto halt
+p = p + 1
+if [p - 1] != 0 goto skip_imports
+start = p
+q = [1842] + 7
+implements:
+if [q] == 0 goto spec_space
+if [p] != [q] goto ordinary_root
+p = p + 1
+q = q + 1
+goto implements
+spec_space:
+[75] = 976
+if [p] == 32 goto spec_gap
+if [p] != 9 goto halt
+spec_gap:
+p = p + 1
+if [p] == 32 goto spec_gap
+if [p] == 9 goto spec_gap
+if [p] != 34 goto halt
+# The key is a bounded identifier, not a path, module or proof name.
+# Retain it above the unpacked candidate and below the sealed closure.
+p = p + 1
+q = 385000
+spec_key:
+ch = [p]
+if ch == 34 goto spec_end
+if ch <= 32 goto halt
+if ch >= 127 goto halt
+if ch == 92 goto halt
+if q >= 385255 goto halt
+[q] = ch
+q = q + 1
+p = p + 1
+goto spec_key
+spec_end:
+if [p + 1] != 10 goto halt
+[q] = 0
+[75] = 977
+if [7792] == 0 goto halt
+if [993] != 0 goto halt
+if [747] != 0 goto halt
+[7793] = start
+[7794] = p + 2
+[75] = 609
+p = 385000
+q = [1608]
+spec_prefix:
+if [p] != [q] goto halt
+p = p + 1
+q = q + 1
+if [q] != 0 goto spec_prefix
+if [p] == 0 goto halt
+# An independently supplied --spec is a constraint, never an override.
+if [132] == 0 goto source_spec
+[75] = 978
+p = 385000
+q = [132]
+match_spec:
+if [p] != [q] goto halt
+if [p] == 0 goto source_spec
+p = p + 1
+q = q + 1
+goto match_spec
+source_spec:
+[132] = 385000
+# A cached source report covers neither the registry nor its proof files.
+[12600] = 0
+kind = 2
+goto expansion
+ordinary_root:
 if kind == 10 goto contract
 if kind >= 6 goto export_request
 if kind != 4 goto expansion
+# The cache is only a local convenience for proof libraries. Never take
+# a disk verdict for executable syntax (Sys starts with an uppercase
+# opcode or digit, named rows with registers, systems with system).
+if [start] == 0 goto contract
+if [start] == 100 goto contract
+if [start] == 116 goto contract
+[12600] = 0
 contract:
 # The framed inputs at 400000 still contain every dependency exactly
 # as read. Bind them before expansion reuses that scratch. Unmarked
@@ -291,6 +381,9 @@ if [16700] != 0 goto line
 if kind == 5 goto line
 [12019] = 11000000
 line:
+if p != [7793] goto body_line
+p = [7794]
+body_line:
 if [12019] == 0 goto no_origin
 if free >= 16777216 + [base - 5] goto no_origin
 if p != 16777216 + [free] goto no_origin
@@ -634,10 +727,8 @@ if n == 0 goto halt
 [75] = 731
 if [12015] == 3 goto procedure
 if kind == 10 goto halt
-# The default --cost uses the check front end to admit architecture
-# roots. For a row program request the same image as --kind form, not
-# an ELF: subword loads/stores are valid even without an RV64 lowering.
-if [14409] != 1 goto row_input
+# Check the same rows that would be emitted. A subword load or store is
+# valid even without an RV64 lowering. Supplied @payload proofs still run.
 if kind != 4 goto row_input
 kind = 2
 row_input:
@@ -824,6 +915,8 @@ size:
 [73] = n
 if ext != 0 goto verify
 # Raw Sys has no declaration section and cannot supply a proof.
+[75] = 999
+if [7792] == 2 goto halt
 [75] = 994
 if [993] != 1 goto halt
 goto success
@@ -917,6 +1010,17 @@ checked_source:
 # object inputs, assembly and proof frames. Check ALL supplied evidence
 # above even in unverified mode. Libraries have no implementation to bind.
 if [12013] == 0 goto admitted
+if [12015] == 3 goto linked
+if [7792] != 2 goto linked
+# A program must have an axiom-free full-state proof for these exact
+# rows, or a named obligation that cannot return success from this slot.
+# Neither --reference, --unverified, transport nor affine is sufficient.
+[75] = 999
+if [993] != 0 goto halt
+if [7793] != 0 goto admitted
+if [12016] != 2 goto halt
+goto admitted
+linked:
 if [993] == 1 goto admitted
 [75] = 994
 if [12015] != 3 goto rows
@@ -926,6 +1030,10 @@ if [16700] != 1 goto halt
 if [16722] != 2 goto halt
 goto admitted
 rows:
+# All authored proofs have run. A declared contract needs the same image
+# and tariff checks, but its proof is supplied by the sealed closure later.
+if [7793] != 0 goto admitted
+if [12016] == 2 goto admitted
 if [12016] == 1 goto admitted
 if [76] < 4 goto halt
 if [720] == 0 goto final_result
@@ -1843,6 +1951,10 @@ i = i + i
 goto success_done
 
 success:
+if [7793] == 0 goto ordinary_success
+[75] = 975
+goto halt
+ordinary_success:
 if [12600] == 2 goto cache_store
 success_done:
 [12600] = 0

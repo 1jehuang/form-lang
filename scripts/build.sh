@@ -3,7 +3,7 @@
 set -eu
 if [ "$#" -lt 4 ] || [ "$#" -gt 5 ]; then
   echo 'usage: scripts/build.sh SRC OUT form-isa/KEY MODULE.certificate [SEED]' >&2
-  echo 'For an uncertified development image use ./form --kind form SRC IMAGE instead.' >&2
+  echo 'For intermediate component rows use ./form --kind rows SRC IMAGE instead.' >&2
   exit 2
 fi
 case $1 in /*) src=$1 ;; *) src=$PWD/$1 ;; esac

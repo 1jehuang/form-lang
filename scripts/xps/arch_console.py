@@ -25,8 +25,9 @@ else:
 
 
 WARNING = b'Form Arch RAM. No save. R then Enter to leave EFI. Esc cancels.'
-BANNER = 'Form Kernel / Arch Linux   |   RAM only, no external network or disk'
-HELP = 'niri-desk (F12: text), desk, nano, git, preview, form --check /demo.form, exit'
+# One line each on the 80-column console, with room before auto-wrap.
+BANNER = 'Form Kernel / Arch Linux: RAM only, no external network or disk. Niri F12: text'
+HELP = 'niri-desk, desk, nano, git, preview, form --check --kind rows /demo.form, exit'
 PROMPT = 'form> '
 INIT = br'''#!/usr/bin/bash
 export PATH=/usr/bin:/bin LC_ALL=C TERM=linux INPUTRC=/dev/null HOME=/tmp

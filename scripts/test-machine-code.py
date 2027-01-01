@@ -30,7 +30,7 @@ def trials(d):
         return dst
 
     def pair(src, mode='rv64', flags=('--unverified',)):
-        return (mode, emit(src, 'rows', *flags, '--kind', 'form'),
+        return (mode, emit(src, 'rows', *flags, '--kind', 'rows'),
                 emit(src, 'elf', *flags, '--kind', 'elf'))
 
     def scalar(name, text):
@@ -46,14 +46,14 @@ def trials(d):
     # before the vacant homes of r17/r18, irrespective of the code order.
     rot = d / 'rot.form'
     rot.write_text(''.join(f'S L {i} {i}\n' for i in [0, 1, 2, 3, 4, 5, 6, 19]) + 'P 1 2 19\n')
-    swap = ('sysv', emit(rot, 'rows', '--unverified', '--kind', 'form'),
+    swap = ('sysv', emit(rot, 'rows', '--unverified', '--kind', 'rows'),
             emit(rot, 'o', '--unverified', '--object', 'rot', '--return', '19'), 'rot', '0', '19')
     copy = pair(Path('FormLang/ReflectedCopy.form'), flags=())
     vector = pair(Path('examples/simd.form'), 'vector')
     # Argument three is the runtime memory base, not a virtual register.
     src = d / 'arena.form'
     src.write_text('S R 1 0 P 0 0 1\n')
-    rows = emit(src, 'rows', '--unverified', '--kind', 'form')
+    rows = emit(src, 'rows', '--unverified', '--kind', 'rows')
     def with_base(base):
         dst = emit(src, f'{base}.o', '--unverified', '--object', 'arena',
                    '--base', base, '--return', '1,0')
@@ -99,7 +99,7 @@ def trials(d):
 7 1 14 0
 7 0 1 0
 """)
-        rows = emit(src, 'rows', '--unverified', '--kind', 'form')
+        rows = emit(src, 'rows', '--unverified', '--kind', 'rows')
         obj = emit(src, 'o', '--unverified', '--object', name, '--base', '4096', '--return', '1,2')
         if obj.read_bytes()[64] != prologue:
             raise AssertionError(f'unexpected {name} allocation')

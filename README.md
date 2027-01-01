@@ -120,6 +120,37 @@ cd form-linux-x86_64
 
 **Full checkout:** The repository can advance beyond the 0.7.0 kit. Use the compiler and bootstrap files from the same revision. Use this repository to build Form Kernel and verify the linked images. From its root, run `sha256sum -c bootstrap/form.sha256` and `./form --version`. Checksums detect changed files, not who published them. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
 
+The examples below use the **0.8.0 checkout**. With the 0.7.0 kit, follow
+its included `README.md` instead. The default output and proof requirements
+have changed.
+
+### Build a verified Form program
+
+Here is the complete [examples/add.form](examples/add.form):
+
+```text
+implements "form-isa/add-u64/v1"
+registers x y sum
+sum = x + y
+```
+
+```sh
+./form --check examples/add.form
+./form examples/add.form add.bin
+```
+
+The second command writes one 32-byte Form ISA record, not a Linux or
+RV64 executable. Both commands check a registered proof against those exact
+bytes. Change `y` to `x` and the result is wrong. Repeat the assignment and
+the result is right but the price is wrong. Both edits fail and a failed
+build leaves the previous output in place.
+
+For a program outside the registry, [ProgramSum](FormLang/ProgramSum.form)
+shows how to supply a full-state specification and a proof about the actual
+instructions. [ResultSum](FormLang/ResultSum.form) lets Form derive the
+price. [Program admission](docs/FORM-LANGUAGE.md) cannot be disabled with
+`--unverified`. The component checks below establish narrower claims.
+
 ### Inspect the work before running the program
 
 ```sh
@@ -142,7 +173,7 @@ The two object reports include ABI work and stack traffic. Counts describe
 successful paths, not elapsed time. For more complex control flow Form can
 show ranges or per-row costs instead of claiming a finite bound.
 
-### Check a proof
+### Check a component proof
 
 Here’s a program and a proof about it:
 
@@ -158,7 +189,7 @@ Form numbers registers from zero. `in0` and `in1` are the initial values of `x` 
 The [full example](examples/image.form) adds a second theorem, `exact_row`, that specifies the instruction down to the order of its operands. Check both proofs without installing anything or writing a binary:
 
 ```sh
-./form --check examples/image.form
+./form --check --kind rows examples/image.form
 ```
 
 ### Do the proofs change the binary?
@@ -167,9 +198,9 @@ Build a **bare-metal RV64** executable, then remove both proofs. The plain sourc
 
 ```sh
 work=$(mktemp -d)
-./form examples/image.form "$work/sum.elf"
+./form --kind elf examples/image.form "$work/sum.elf"
 printf 'registers x y result\nresult = x + y\n' > "$work/plain.form"
-./form --unverified --reference "$work/sum.elf" "$work/plain.form" "$work/plain.elf"
+./form --kind elf --unverified --reference "$work/sum.elf" "$work/plain.form" "$work/plain.elf"
 ```
 
 The files are identical. The proofs add no runtime code.
@@ -180,7 +211,7 @@ Swap the operands and rebuild:
 
 ```sh
 sed 's/result = x + y/result = y + x/' examples/image.form > "$work/swapped.form"
-./form "$work/swapped.form" "$work/sum.elf"
+./form --kind elf "$work/swapped.form" "$work/sum.elf"
 ```
 
 The build fails. In the checkout the error includes the source path and line:
@@ -194,9 +225,9 @@ Addition commutes, so `sum` still holds. But `exact_row` compares the expected i
 
 The [register copy proof](FormLang/ReflectedCopy.form#L5-L30) goes further: it connects the source, instructions and payload from one build to a model of execution.
 
-For [proof linkage](docs/FORM-KIT.md#what-form-accepts), use a checked result equation, a whole-image proof or a strict [architecture 2 contract](docs/FORM-LANGUAGE.md#checking-a-system-against-an-architecture). `@source` or `@payload` alone is not enough. `--unverified` never excuses a failed proof.
+A checked result equation or a whole-image equality can link a [component](docs/FORM-KIT.md#what-form-accepts) to its source. Neither proves whole-program behavior. Systems use [architecture 2 contracts](docs/FORM-LANGUAGE.md#checking-a-system-against-an-architecture). `--unverified` never excuses a failed proof.
 
-Before writing a default scalar RV64 executable or a direct x86-64 object, Form also [checks the emitted bytes](docs/FORM-HOST.md#checking-emitted-code) against the instructions it checked. This does not prove the compiler itself correct or cover external assembly and linking.
+Before writing a checked scalar RV64 ELF or a direct x86-64 object, Form also [checks the emitted bytes](docs/FORM-HOST.md#checking-emitted-code) against the instructions it checked. This does not prove the compiler itself correct or cover external assembly and linking.
 
 ### Does writing assembly change the release requirements?
 
@@ -205,8 +236,8 @@ No. Here the entire assembly program is one record: opcode 1, destination 2, inp
 ```sh
 d=$(mktemp -d)
 printf 'A 1 1 2 0 1\ntheorem sum : out2 = in0 + in1 by affine\n' > "$d/add.form"
-./form --kind form examples/image.form "$d/native.bin"
-./form --kind form "$d/add.form" "$d/assembly.bin"
+./form --kind rows examples/image.form "$d/native.bin"
+./form --kind rows "$d/add.form" "$d/assembly.bin"
 cmp "$d/native.bin" "$d/assembly.bin"
 ./form --check FormLang/SysRelease.form
 ```
@@ -272,7 +303,7 @@ layout engine is needed. See the [supported subset and proof boundary](docs/MERM
 ```sh
 scripts/kernel/build.sh form-kernel
 .lake/serverless/form-kernel -- /usr/bin/echo hello
-.lake/serverless/form-kernel --file /form ./form --tree /examples "$PWD/examples" -- /form --check /examples/image.form
+.lake/serverless/form-kernel --file /form ./form --tree /examples "$PWD/examples" -- /form --check --kind rows /examples/image.form
 ```
 
 The builder requires every supervisor module to [implement the same pinned architecture](docs/RESIDENT.md#what-the-builder-requires). Each ordinary procedure needs both effect bounds and a checked computation model or result equation. For example, changing a page copy from 4,096 to 4,095 bytes can satisfy the same permissions but fails the model check, even after updating the source hash. Try `./form --check scripts/kernel/Pages.form` in the full checkout.
@@ -339,7 +370,7 @@ python3 -B scripts/xps/arch_console.py --run
 ```
 
 * [Live Niri](docs/NIRI-DESKTOP.md) runs Waybar and Foot. Try `nano note`,
-  `form --check /double.form` or `lynx` for local HTML. **Alt+Enter** opens
+  `form --check --kind rows /double.form` or `lynx` for local HTML. **Alt+Enter** opens
   another terminal, **Alt+J** opens Jcode and **Alt+B** opens help.
   The default session is temporary.
   With a [private `--volume`](docs/NIRI-DESKTOP.md#optional-private-workspace),
@@ -354,7 +385,7 @@ python3 -B scripts/xps/arch_console.py --run
   firmware after a keypress. Restart the guest for a fresh prompt. To boot,
   press **R** then **Enter**. **Esc** cancels. Try `niri-desk` for Niri and
   Foot (**F12** returns to text), `desk` for a single terminal or
-  `form --check /demo.form` for Form. Even Git commits here are temporary.
+  `form --check --kind rows /demo.form` for Form. Even Git commits here are temporary.
 
 These windows open test shells. A [separate KVM test](docs/FORM-LOGIN.md)
 runs an interactive PAM session at the guest's existing UID and GID.

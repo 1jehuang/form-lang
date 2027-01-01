@@ -519,7 +519,7 @@ The [fixed serial service](RESIDENT.md#reproduce) and [paired guest](SERVERLESS.
 both compile [KernelReset.form](../FormLang/KernelReset.form). How do we know
 those nine instructions clear the requested range at the stated cost?
 
-1. Run `./form --check FormLang/KernelReset.form` without Lean. In addition
+1. Run `./form --check --kind rows FormLang/KernelReset.form` without Lean. In addition
    to both row claims, [reset_contract](FORM-MATH.md#reset-a-range-of-words)
    proves termination, the exact range and frame, and all five resource
    counts on the decoded Form ISA. The [build](../scripts/kernel/objects.py)

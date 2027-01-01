@@ -45,7 +45,7 @@ class RVBytes(unittest.TestCase):
 
     def emit(self, src, *, unverified=False, positive=True):
         flags = ['--unverified'] if unverified else []
-        for kind, path in [('form', self.rows), ('elf', self.obj)]:
+        for kind, path in [('rows', self.rows), ('elf', self.obj)]:
             subprocess.run(['./form', *flags, '--kind', kind, src, path], check=True,
                            stdout=subprocess.DEVNULL, timeout=60, env=self.env)
         self.wire, self.elf = self.rows.read_bytes(), self.obj.read_bytes()

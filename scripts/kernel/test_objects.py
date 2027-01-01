@@ -170,7 +170,7 @@ class LeafTests(unittest.TestCase):
             path.write_text('L 6 9\ntheorem six : out6 = 9 by affine\n')
             obj = ref / 'sample.o'
             subprocess.run(['./form', '--object', 'sample', path, obj], cwd=ROOT, check=True)
-            subprocess.run(['./form', '--kind', 'form', path, ref / 'sample.bin'], cwd=ROOT, check=True)
+            subprocess.run(['./form', '--kind', 'rows', path, ref / 'sample.bin'], cwd=ROOT, check=True)
             path.write_text('L 7 9\ntheorem seven : out7 = 9 by affine\n')
             subprocess.run(['./form', '--object', 'sample', '--reference', obj, path, work / 'other.o'],
                            cwd=ROOT, check=True)

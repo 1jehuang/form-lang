@@ -21,7 +21,7 @@ def shared(name):
     # These modules put their Sys statement after imports and before proofs.
     # Check the full module (including its @image theorem) before inlining it.
     path = ROOT / 'FormLang' / f'{name}.form'
-    form('--check', path)
+    form('--check', '--kind', 'rows', path)
     code, marker, _ = path.read_text(encoding='ascii').partition('\ndef ')
     if not marker:
         raise ValueError(f'missing declarations in {path}')
@@ -111,7 +111,7 @@ def build(directory):
             text = with_image_claim(text, isa.read_bytes())
         with source.open('x', encoding='ascii') as stream:
             stream.write(text)
-        form(*flags, '--kind', 'form', '--reference', isa, source, directory / f'{name}.bin')
+        form(*flags, '--kind', 'rows', '--reference', isa, source, directory / f'{name}.bin')
         # No trial/fallback: only the reference backend has the r27 virtual
         # zero lowering. rv64boot decodes that one checked Form ISA image.
         if name != 'store-zero':

@@ -42,8 +42,8 @@ python3 -B scripts/xps/arch_console.py --run
    guest** and confirm again. Restart does not rebuild the supervisor.
 
 ```sh
-form --check /demo.form
-form --kind form /demo.form binary
+form --check --kind rows /demo.form
+form --kind rows /demo.form binary
 wc -c binary
 cp /demo.form demo.form
 git init
@@ -54,7 +54,7 @@ desk
 
 In Foot, try `nano demo.form`. Add a comment beginning with `# ` above the
 first line. **Ctrl+O**, **Enter** writes the file, **Ctrl+X** leaves Nano.
-Check `git diff`, `form --check demo.form`, then `exit`. The changes are
+Check `git diff`, `form --check --kind rows demo.form`, then `exit`. The changes are
 visible on the text console too. `git init` selects `main`. Commits use
 `Form Offline <offline@localhost>`, not your identity. Git transports are
 disabled by default. There are no host credentials, hooks or remote helpers.
@@ -66,7 +66,7 @@ Run `niri-desk` and wait for `niri> `. Start from a new guest to try this:
 1. In Foot, run `cp /demo.form edit.form` and `nano edit.form`. Add a comment,
    then **Ctrl+O** and **Enter** to write the buffer to the guest's RAM.
 2. **Alt+Enter** opens a second Foot shell in `/tmp`. Run
-   `form --check edit.form` there. **Alt+Left** and **Alt+Right** move focus.
+   `form --check --kind rows edit.form` there. **Alt+Left** and **Alt+Right** move focus.
    **Alt+R** cycles widths, **Alt+F** maximizes a column, **Alt+Space** shows
    the overview and **Alt+Q** closes a window. Host shortcuts can take priority.
 3. Finish writing any files before **F12**. It ends the desktop, not the VM.
@@ -90,7 +90,7 @@ In the first Niri terminal run `cp /demo.form edit.form`, then
 ```sh
 curl -fsS http://127.0.0.1:8080/edit.form >copy.form
 diff edit.form copy.form
-form --check copy.form
+form --check --kind rows copy.form
 ```
 
 Try editing `edit.form` with Nano in the second terminal and fetching it

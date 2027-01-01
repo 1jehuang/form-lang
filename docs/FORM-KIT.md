@@ -7,19 +7,37 @@ Python or system compiler. Use fresh output names: successful builds
 can replace files. Neither output format below runs as a Linux application.
 
 ```sh
-./form --check examples/mixed.form
-./form --kind form examples/double.form double.bin
-./form examples/double.form double.elf
+./form --check examples/add.form
+./form examples/add.form add.bin
+./form FormLang/ProgramSum.form sum.bin --reference add.bin
+./form --kind elf examples/double.form double.elf
 ```
 
-These check declarations without output, emit Form ISA words, and build a
-bare-metal RV64 ELF respectively.
+The first two commands check the following source against the approved
+one-ADD contract. The third proves a full-state specification, checks the
+exact price and compares the two 32-byte Form ISA images. The last command
+builds a bare-metal RV64 component, not a Form program certificate.
+
+```text
+implements "form-isa/add-u64/v1"
+registers x y sum
+sum = x + y
+```
 
 ## What Form accepts
 
-Form 0.8.0 checks declaration-only libraries as before. `--check` still
-requires a declaration. For executable input, ordinary modes (including
-`--check`) require one of these links by default:
+In Form 0.8.0, ordinary builds, `--kind form` and `--check` on register or
+Sys programs require a named contract as above or a full-state proof as
+below. A header belongs after the imports and before the program. The host
+rechecks every local proof and selects a sealed proof using the actual
+bytes. Wrong operands, a redundant second ADD, a stale registry or a
+missing proof fail before output. No `--unverified` exception is available.
+Libraries still require declarations and systems have their own contracts.
+
+For components only, use `--check --kind rows examples/mixed.form` to check
+individual claims, or `--kind rows examples/double.form double.bin` to
+export the intermediate instructions. A component can use a narrower
+proof such as an affine equation or an exact row comparison:
 
 - For Sys or `registers`, prove the last instruction’s destination with
   `by affine`. With `--object --return`, prove every returned register
@@ -43,7 +61,7 @@ requires a declaration. For executable input, ordinary modes (including
 - For systems, use strict `architecture 2` as below. Explicitly trusted
   interfaces remain assumptions, not proved procedures.
 
-Raw code without a qualifying proof, plain systems and architecture 1
+Raw components without a qualifying proof, plain systems and architecture 1
 systems need `--unverified`. Put it among the options or at the end of
 one invocation. The compiler still checks every supplied proof.
 For architecture 1 use an unprefixed digest. The option cannot relax
@@ -52,7 +70,7 @@ architecture 2 or accompany `--architecture '2:…'`.
 There is no opt-out for `--build`, `--port`, `--rebuild`, `--bare-request`
 or control modes. `--rebuild` handles trusted internal modules separately.
 `--bare-request` only transports input. The bare compiler has no opt-out.
-Before publishing a default RV64 executable, the host checks the complete
+Before publishing a checked RV64 component, the host checks the complete
 scalar ELF against its pinned wrapper and the ISA used by the proof checker.
 This comparison is not required on the `--unverified` path (including SIMD).
 For direct `--object` output the host checks x86-64 code and ABI metadata
@@ -182,7 +200,7 @@ to see why the state matters. These declarations generate no program code.
 
 ## Break one proof
 
-Run `./form --check examples/image.form`. In a copy, change `result = x + y`
+Run `./form --check --kind rows examples/image.form`. In a copy, change `result = x + y`
 to `result = y + x` and check it again. `sum` still holds for all 64-bit
 inputs modulo 2^64. `exact_row` fails because it also checks operand order.
 
@@ -190,13 +208,13 @@ inputs modulo 2^64. `exact_row` fails because it also checks operand order.
   also shows logical deduction and dependent functions.
 - `import Name` loads definitions and term proofs from a sibling `Name.form`.
   Try `./form --check FormLang/Equality.form`. No proof cache is required.
-- `./form FormLang/ReflectedCopy.form copy.elf` checks the program (`@source`),
+- `./form --kind elf FormLang/ReflectedCopy.form copy.elf` checks the program (`@source`),
   instruction fields (`@image`) and 12 RV64 bytes (`@payload`, including
   ECALL). Two modeled retirements do not imply two hardware cycles.
 
 ## Check a kernel loop
 
-Run `./form --check FormLang/KernelReset.form`. The final line,
+Run `./form --check --kind rows FormLang/KernelReset.form`. The final line,
 `checked reset_contract by term`, covers the nine emitted Form ISA rows.
 For a natural starting word index `b` in r0 and word count `n` in r1, a run
 exists. Every completed run zeros exactly `[b,b+n)`, preserves the other
@@ -366,9 +384,8 @@ check and produce identical certificates. The kit ships sources rather
 than an RV64 compiler binary: use `build/native3.elf` from the bootstrap above.
 
 ```sh
-PATH='' ./form --build examples/image.form sum.zip --rv64-seed build/native3.elf \
-  --spec form-isa/add-u64/v1 --certificate ReleaseAdd.addLiteral
-PATH='' ./form --kind form examples/image.form sum.bin
+PATH='' ./form --build examples/add.form sum.zip --rv64-seed build/native3.elf
+PATH='' ./form examples/add.form sum.bin
 PATH='' ./form --publish sum.bin replay.zip \
   --spec form-isa/add-u64/v1 --certificate ReleaseAdd.addLiteral
 PATH='' ./form --check-release sum.bin --spec form-isa/add-u64/v1

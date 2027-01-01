@@ -12,7 +12,7 @@ In the [live Niri desktop](NIRI-DESKTOP.md), press **Alt+B**
 to open **Desktop shortcuts**. Select **Tools & limits** by clicking it or
 pressing **Tab**, then **Enter**. `Ctrl+[` goes back, `Ctrl+]` goes
 forward and **Alt+Q** closes the focused guest window. The second page shows
-how to edit a file in Nano, run `form --check /double.form` and distinguish
+how to edit a file in Nano, run `form --check --kind rows /double.form` and distinguish
 an optional `/persist` volume from the temporary home directory.
 
 The [staging helper](../scripts/kernel/browser_guest.py) adds `/usr/bin/form-help`

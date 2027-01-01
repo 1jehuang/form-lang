@@ -131,7 +131,7 @@ class ObjectBytes(unittest.TestCase):
     def emit(self, src, returns='void', *, unverified=False):
         flags = ['--unverified'] if unverified else []
         result = [] if returns == 'void' else ['--return', returns]
-        for args, path in [(['--kind', 'form'], self.rows),
+        for args, path in [(['--kind', 'rows'], self.rows),
                            (['--object', 'leaf', '--base', BASE, *result], self.obj)]:
             subprocess.run(['./form', *flags, *args, src, path], check=True,
                            stdout=subprocess.DEVNULL, timeout=60, env=self.env)

@@ -30,12 +30,12 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == 33248845deb901dde1b6a9bd16c8137b96deba73afeae14ea317938e2fdd0fe3 ]] || {
+  [[ ${evidence%% *} == f9d5386797ca8fc72e7e4ece18063f92a2a08fef25dca41c371adb186b35fb98 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
   # Pin the entire work gate, including the models and all its adapters.
   work=$(sha256sum -- "$src/check-model.sh")
-  [[ $work == 4ddc5ed6265d005acf8add610b6c0b75c190b8d305607567c63f7da55b4c3d64* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
+  [[ $work == b50fd8d47f6bae709bbe8d53103844521b3df6915d4ce906c2476fa089efff15* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
   # Seal the launcher's exact proof closure as well as the publisher.
   # Independent roots must see the very same guest and host plans.
   if ! launcher=$(sha256sum -- scripts/kernel/tenant/{launcher.sh,launcher.sha256} | sha256sum) ||
@@ -53,7 +53,7 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh worker.py | sha256sum) ||
-     [[ ${adapters%% *} != 104522cb0ed802c106c6f89d27f95b2972146452b67f019f4caf969989ff20cd ]]; then
+     [[ ${adapters%% *} != 043c62590c4340082e4df9d07c22eba879f64180bff43ceacdc22d9a014973ef ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
   # Seal live page and scheduler declarations with their installed proofs.
@@ -97,7 +97,7 @@ scalar_leaves() (
       ./form --object "form_$name" "${opts[@]}" "FormLang/Kernel$stem.form" "$d/$name.o" >"$d/$name.form.log" || {
         tail -10 "$d/$name.form.log"; return 1;
       }
-      ./form --kind form "FormLang/Kernel$stem.form" "$d/$name.rows" >"$d/$name.rows.log"
+      ./form --kind rows "FormLang/Kernel$stem.form" "$d/$name.rows" >"$d/$name.rows.log"
     fi
     products+=("$d/$name.rows" "$d/$name.o" "form_$name" "$base" "$returns")
     ./form --kind elf "FormLang/Kernel$stem.form" "$d/$name.elf" >"$d/$name.elf.log"
@@ -277,7 +277,7 @@ python3 -B scripts/kernel/objects.py "$d" Reset Dispatch Invoke Ready
 # Check the private objects as linked, in addition to the independent
 # kernel leaf contracts in objects.py. Never use a reference as output.
 for stem in Reset Dispatch Invoke Ready; do
-  ./form --kind form "FormLang/Kernel$stem.form" "$d/${stem,,}.rows" >"$d/${stem,,}.rows.log"
+  ./form --kind rows "FormLang/Kernel$stem.form" "$d/${stem,,}.rows" >"$d/${stem,,}.rows.log"
 done
 scalar_leaves
 # Re-decode the actual relocatables against the checked four-word ISA, not

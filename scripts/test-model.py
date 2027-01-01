@@ -45,9 +45,9 @@ class Model(unittest.TestCase):
         self.assertEqual((ROOT / 'bootstrap/audit.form').read_text().count(seal), 1,
                          f'review ModelIndex closure in bootstrap/audit.form: {expected}')
 
-    def image(self, src, raw, *variants):
+    def image(self, src, raw, *variants, kind='form'):
         out = self.work / 'image'
-        self.invoke('--kind', 'form', src, out)
+        self.invoke('--kind', kind, src, out)
         data = out.read_bytes()
         self.assertEqual(data, raw)
         out.unlink()
@@ -79,16 +79,16 @@ class Model(unittest.TestCase):
             raw = b''.join(struct.pack('<4Q', *row) for row in rows)
             src.write_text(with_image_claim(text, raw))
             self.image(src, raw, ('--kind', 'form'), ('--kind', 'elf'),
-                       ('--object', 'sample', '--homes', 'stack'))
+                       ('--object', 'sample', '--homes', 'stack'), kind='rows')
         raw = struct.pack('<16Q', 16, 2, 0, 0, 20, 0, 0, 0, 22, 1, 0, 0, 21, 1, 0, 0)
         text = 'registers p\nvectors a b\na = [p]\nb = a + a\n[p] = b'
         original = with_image_claim(text, raw)
         src.write_text(original)
-        self.image(src, raw)
+        self.image(src, raw, kind='rows')
         src.write_text(original.replace('a + a', 'a + b'))
         self.invoke('--model', src, reject=True)
         src.write_text(original)
-        self.image(src, raw)
+        self.image(src, raw, kind='rows')
         out = self.work / 'prior'
         out.write_bytes(b'prior')
         for args in [('--unverified', src), ('--cost', src), ('--kind', 'serialized', src),
