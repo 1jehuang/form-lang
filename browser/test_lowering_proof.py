@@ -63,6 +63,40 @@ class LoweringProofTest(unittest.TestCase):
         self.check_changed_term('Lowering', 'blObservedPixel',
                                 'srLoad (gdRam final) p four', 'srLoad (gdRam final) (succ p) four')
 
+    def test_saved_slot_range(self):
+        self.check_changed_term('PublishCaller', 'blSavedTail',
+                                'SrOutside (add a i) b four', 'SrOutside (add a i) b three')
+
+    def test_resume_pc(self):
+        self.check_changed_term('PublishCaller', 'blResume',
+                                '(blAtSite tail next (upd r seven', '(blAtSite tail (succ next) (upd r seven')
+
+    def test_call_target(self):
+        # A displacement larger by one jumps past PUSH. Both a stale RX
+        # byte and a coherent change to the assembly operand must fail.
+        index = next(i for i, proc in enumerate(self.procs) if proc.name == 'rfRaster')
+        caller = self.procs[index]
+        offset = sum(s.size for s in caller.code[:28])
+        self.assertEqual(caller.data[offset:offset+5], bytes.fromhex('e813000000'))
+        data = bytearray(caller.data)
+        data[offset+1] += 1
+        for coherent, goal in [(False, 'clCallEncoding'), (True, 'clLandingOffset')]:
+            with self.subTest(coherent=coherent):
+                code = caller.code.copy()
+                if coherent:
+                    code[28] = replace(code[28], digits=bytes(data[offset+1:offset+5]))
+                wrong = self.procs.copy()
+                wrong[index] = replace(caller, code=code, data=bytes(data))
+                if coherent:
+                    machine.verify(lowering_proof._pair(self.proofs, wrong))
+                with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
+                    lowering_proof.check(self.proofs, self.source, self.pin, wrong)
+
+    def test_missing_caller(self):
+        with self.assertRaisesRegex(ValueError, 'missing or repeated rfRaster'):
+            lowering_proof.check(self.proofs, self.source, self.pin,
+                                 [p for p in self.procs if p.name != 'rfRaster'])
+
     def repin_display(self, source, text):
         text = re.sub(rb'(?m)^module Display [0-9a-f]{64}$',
                       b'module Display ' + lowering_proof._closure(source, 'Display'), text)
@@ -130,8 +164,9 @@ class LoweringProofTest(unittest.TestCase):
         self.assertEqual((code[j].digits, data[pos]), (b'\x48', 72))
         code[j] = replace(code[j], digits=b'\x50')
         data[pos] = 80
-        wrong = [replace(proc, code=code, data=bytes(data))]
-        machine.verify(machine.quote(self.proofs, 'Control', wrong))
+        altered = replace(proc, code=code, data=bytes(data))
+        machine.verify(machine.quote(self.proofs, 'Control', [altered]))
+        wrong = [altered if p is proc else p for p in self.procs]
         with self.assertRaisesRegex(ValueError, 'declaration blEdge7 failed type checking'):
             lowering_proof.check(self.proofs, self.source, self.pin, wrong)
 

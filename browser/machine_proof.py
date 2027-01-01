@@ -4,7 +4,7 @@
 Here the same build's .s files supply assembly operations and operands. The RX
 segment supplies only the independent byte list. Form assembles the former,
 checks the latter and instantiates Machine.form's RAM-decoding execution law.
-The separate Lowering.form job checks source semantics for rfPublish alone.
+The additional lowering job checks rfPublish both alone and at its real CALL.
 The ELF reader, assembly quotation and placement in this adapter are trusted.
 There is no general proof of source lowering, the loader or a physical CPU.
 """
@@ -173,7 +173,7 @@ def nested(heads, tail):
     return ' ('.join([*parts, tail]) + ')' * len(parts)
 
 
-def piece(out, index, name, code, data, prior, frame, after):
+def piece(out, index, name, code, data, prior, frame, after, prefix):
     """Separate checked operations, operand fields, and original RX octets."""
     fields, shapes = [], []
     for site in code:
@@ -193,7 +193,7 @@ def piece(out, index, name, code, data, prior, frame, after):
     p, d, proof = 'lrNil', 'lcEnd', f'vpEmpty dcReject {right}'
     for j in reversed(range(0, len(code), 5)):
         tag = f'{index}_{j}'
-        plan, args, shape = f'pp{tag}', f'dd{tag}', f'cc{tag}'
+        plan, args, shape = f'{prefix}pp{tag}', f'{prefix}dd{tag}', f'{prefix}cc{tag}'
         ops = nested((f'lrNext so_{s.op}' for s in code[j:j+5]), p)
         print(f'def {plan} : LrOps := {ops}', file=out)
         print(f'def {args} : LcFields := {nested(fields[j:j+5], d)}', file=out)
@@ -203,12 +203,12 @@ def piece(out, index, name, code, data, prior, frame, after):
         p, d, proof = plan, args, shape
 
     image = f'(bmImage {p} {d})'
-    text, claim = f'text_{name}', f'piece_{name}'
+    text, claim, extent = f'{prefix}text_{name}', f'{prefix}piece_{name}', f'{prefix}bytes_{name}'
     n = digit(len(code))
     print(f'def {text} : NList := ' + nested((f'ic{b:02x}' for b in data), 'nil'), file=out)
-    print(f'theorem bytes_{name} : Eq NList (seText {image}) {text} := refl NList {text}', file=out)
+    print(f'theorem {extent} : Eq NList (seText {image}) {text} := refl NList {text}', file=out)
     print(f'theorem {claim} : BmPiece {image} {p} {text} {n} {left} {right} :=\n'
-          f'  bmPiece {p} {d} {text} {n} {left} {right} (refl LrOps {p}) bytes_{name} {proof}', file=out)
+          f'  bmPiece {p} {d} {text} {n} {left} {right} (refl LrOps {p}) {extent} {proof}', file=out)
     return image, p, text, n, claim
 
 
@@ -219,9 +219,9 @@ def tree(op, terms):
     return f'({op} {tree(op, terms[:mid])} {tree(op, terms[mid:])})'
 
 
-def quote(work, job, procs):
+def quote(work, job, procs, *, prefix=''):
     """One contiguous image per check. No artificial returns at proof cuts."""
-    frames = ['zero'] + [f'bk{i}' for i in range(len(procs))] + ['zero']
+    frames = ['zero'] + [f'{prefix}bk{i}' for i in range(len(procs))] + ['zero']
     base = f'Frames{job}'
     with (work / f'{base}.form').open('w', encoding='ascii') as out:
         print('import Digits', file=out)
@@ -241,7 +241,7 @@ def quote(work, job, procs):
             with path.open('w', encoding='ascii') as out:
                 print(f'import {base}', file=out)
                 parts.append(piece(out, len(parts), f'{proc.name}_{j}', code, proc.data[offset:end],
-                                   frame if j else prior, frame, after if end == len(proc.data) else frame))
+                                   frame if j else prior, frame, after if end == len(proc.data) else frame, prefix))
             offset = end
         require(offset == len(proc.data), f'incomplete piece coverage: {proc.name}')
 

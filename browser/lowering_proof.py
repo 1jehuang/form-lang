@@ -5,9 +5,9 @@ This extra Form root reflects the *verbatim* procedure against its original
 flow, not a regenerated plan. Form checks the proposed linked sites against
 machine_proof's encoding, and their spRun endpoint against ArchBody_rfPublish
 and the renderer's shared published memory transition.
-The source slice, ELF placement and quotation are trusted adapters. The theorem
-is for an isolated call with immutable instruction fetch, no interrupts and
-permitted accesses, not a loader or physical CPU theorem.
+The source slice, ELF placement and quotation are trusted adapters. Both
+the isolated entry and rfRaster's CALL use immutable instruction fetch,
+no interrupts and permitted accesses, not a loader or physical CPU theorem.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -21,13 +21,14 @@ require = machine.require
 # in machine.stage. Shared declarations must come from the approved source
 # closure itself, not from a second copy of the ABI or memory transition.
 SHARED = ('Types', 'FrameTypes', 'RenderModel', 'SurfaceModel', 'PixelMemory', 'PublishSpec')
-EXTRA = ('AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = 'be666a35e0e861d153eb2440c2a36c8beab5dfad23262b9cdfe12b9d727d7620'
+EXTRA = ('AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest', 'AccessRoom')
+PROOFS = ('Lowering', 'PixelRam', 'BlCode', 'CallLayout', 'PublishCaller')
+PIN = '2dc81c6a4b98a1176c02affde8366c9b3d4d10f11c8af0b024e1d4ee45a27737'
 
 
 def _libraries(source):
     kernel = machine.ROOT / 'scripts/kernel'
-    return [source / 'Lowering.form', source / 'PixelRam.form', kernel / 'Words.form',
+    return [*(source / f'{name}.form' for name in PROOFS), kernel / 'Words.form',
             *(kernel / 'access' / f'{name}.form' for name in EXTRA)]
 
 
@@ -77,6 +78,36 @@ def _layout(work, proc):
         print(f'def blLinked : SiImage := {sites}', file=out)
 
 
+def _pair(work, procs):
+    """Quote both frames, including the operand and RX bytes at the cut."""
+    starts = [i for i, p in enumerate(procs) if p.name == 'rfRaster']
+    require(len(starts) == 1, 'missing or repeated rfRaster')
+    pair = procs[starts[0]:starts[0] + 2]
+    require([(p.name, len(p.code)) for p in pair] == [('rfRaster', 36), ('rfPublish', 34)],
+            'changed rfRaster + rfPublish placement')
+    caller = pair[0]
+    calls = [i for i, s in enumerate(caller.code) if s.op == 'C' and s.target == 'fk_2_rfPublish']
+    require(calls == [28], 'changed rfPublish call ordinal')
+    root, claims = machine.quote(work, 'CallPair', pair, prefix='cl_')
+    # Form checks that this proposed cut really occurs in the assembled
+    # pair. It computes the target by resolving the actual displacement.
+    pc, = calls
+    before = machine.nested((f'lrNext so_{s.op}' for s in caller.code[:pc]), 'lrNil')
+    call = caller.code[pc]
+    offset = sum(s.size for s in caller.code[:pc])
+    raw = machine.nested((f'ic{x:02x}' for x in caller.data[offset:offset + call.size]), 'nil')
+    args = ' '.join(map(machine.digit, call.digits))
+    with (work / 'FramesCallPair.form').open('a', encoding='ascii') as out:
+        print(f'def clCallArg : LcArgs := lcWord cl_bk0 {args}', file=out)
+        print(f'def clCallBytes : NList := {raw}', file=out)
+        print('theorem clCallEncoding : Eq NList (seBytes (bmSite so_C clCallArg)) clCallBytes'
+              ' := refl NList clCallBytes', file=out)
+    with root.open('a', encoding='ascii') as out:
+        print(f'def clBefore : LrOps := {before}', file=out)
+        print(f'def clDelta : Nat := encU32 {args}', file=out)
+    return root, [*claims, 'clCallEncoding']
+
+
 def check(work, source, pin, procs):
     """Called after machine.stage, with the same private link's procedures."""
     work, source = Path(work), Path(source)
@@ -99,8 +130,9 @@ def check(work, source, pin, procs):
     for name in SHARED:
         (work / f'{name}.form').write_bytes((source / f'{name}.form').read_bytes())
     _layout(work, candidates[0])
+    _, paired = _pair(work, procs)
     root = work / 'Publish.form'
-    root.write_bytes(b'import Types\nimport FrameTypes\nimport Lowering\nsystem implements LowerProfile\n' + bodies[0])
+    root.write_bytes(b'import Types\nimport FrameTypes\nimport PublishCaller\nsystem implements LowerProfile\n' + bodies[0])
     # Only the derived replay root gets a fresh closure hash. Its contract is
     # copied byte-for-byte from the reviewed profile, never from the code.
     local = b'architecture 2\nmodule Publish ' + _closure(work, 'Publish') + b'\n' + flows[0]
@@ -114,5 +146,10 @@ def check(work, source, pin, procs):
     for name in ('ArchBody_rfPublish', 'ArchFlow_rfPublish', 'bytes_rfPublish_0', 'verifiedRF',
                  'pxColor', 'pxBGR0', 'pxPalette', 'pxPointFrame', 'pxWideFrame',
                  'blLayout', 'blRun', 'blLinkedRun', 'publishLowered', 'blEffect', 'publishEffect',
-                 'blKeep', 'blObservedPixel', 'publishPixel'):
+                 'blKeep', 'blObservedPixel', 'publishPixel', *paired,
+                 'cl_bytes_rfRaster_0', 'cl_bytes_rfPublish_0', 'clSamePublish', 'clLandingOffset',
+                 'clLoadedCall', 'clLoadedSites', 'clLoadedReturnSite', 'clLoadedCallIp',
+                 'clLoadedReturnIp', 'clLoadedEntryIp', 'blWords', 'blByteStore', 'blPrefix',
+                 'blSavedLink', 'blSavedRsp', 'blSavedRbp', 'blSavedExtra', 'blResume', 'blBack',
+                 'clEffect', 'clPost', 'clEnter', 'clSteps', 'publishCalled', 'publishCalledPixel'):
         require(lines.count(f'checked {name} by term') == 1, f'missing or repeated lowering claim: {name}')

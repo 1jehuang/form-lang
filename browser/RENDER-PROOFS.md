@@ -212,15 +212,45 @@ at **each** byte and be disjoint from the two output fields. Its original
 value is arbitrary. The lowering checks include re-pinned controls for a
 two-byte store, swapped red and blue, and a shifted final pixel address.
 
-This is an isolated-entry theorem. `BlInputs` requires word bounds, separated
+For this isolated entry, `BlInputs` requires word bounds, separated
 stack slots, the four input fields clear of those slots and the first output
-store clear of them. Fetch uses the initial text image, accesses are permitted
-and interrupts are off. It does not establish register preservation for a
-caller, a real loader or CPU, the C adapter, other procedures' lowering or
-file integrity after checking. Source slicing and quotation are trusted.
+store clear of them.
 `test_lowering_proof.py` changes a field in both assembly and loaded bytes,
 then separately changes a return in both source and flow. The first breaks a
 machine step and the second breaks endpoint equality. Neither is executed.
+
+### The actual `rfRaster` call
+
+The same build must also prove `publishCalled` and `publishCalledPixel`.
+`CallLayout.form` checks the two adjacent procedures as **one** 274-byte,
+70-instruction image. The caller starts at byte zero relative to the slice.
+Form resolves the five-byte CALL at byte 116 (site 28) to byte 140 (site
+36), with return address at byte 121 (site 29). The sole placement bound
+is that adding 140 to the base fits a machine word. An RX-only change to
+the displacement fails `clCallEncoding`. Changing both the assembly and
+RX to skip the first PUSH still satisfies the paired encoding check, but
+fails `clLandingOffset`.
+
+`PublishCaller.form` begins **at the CALL**. It runs that instruction and
+all 34 callee instructions in `spRun`, including the check that RET reads
+the real saved address. `ClReady` constrains the entry bytes, argument and
+frame-pointer ranges, push/pop geometry, and separation of inputs, outputs
+and stack slots. It does not prescribe the saved IP or callee result.
+Form derives the word bounds after the push, and proves that the original
+arguments and data, not a modified stack snapshot, determine publication.
+
+At site 29 execution is live and fault-free. The outer continuation stack,
+world, RSP, RBP and extension keys above the modeled registers and scratch
+flags are preserved. RAX is one. Every byte outside the temporary slots
+agrees with `published` on the **pre-CALL** memory. A disjoint pixel is
+unchanged across all 35 steps. The register model does not assign hardware
+identities to extension keys. This does not prove the preceding raster
+steps placed the correct arguments or execute the caller after the return.
+
+Both entry proofs fetch from the initial text image, permit the accesses
+and exclude interrupts. Source slicing and quotation are trusted. Neither
+the real loader or CPU, the C adapter, general procedure lowering nor file
+integrity after checking is established here.
 
 ## Concrete documents, every pixel
 

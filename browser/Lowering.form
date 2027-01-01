@@ -3,7 +3,7 @@ import SurfaceModel
 import PublishSpec
 import PixelMemory
 import PixelRam
-import PublishLayout
+import BlCode
 
 # The production replay reflects rfPublish itself in the surrounding v2 root.
 # PublishLayout contains only site data, quoted from the same assembly and
@@ -29,7 +29,10 @@ def blSee (p : Nat) : SpConfig -> BlOut := spconfigRec (fun (c : SpConfig) => Bl
   (fun (pc : Nat) (l : NList) (s : SpState) (done bad : Bit) =>
     spstateRec (fun (u : SpState) => BlOut)
       (fun (r m w : SpMap) => blOut done bad (r zero) (m p)) s)
-def blAt (pc : Nat) (r m w : SpMap) : SpConfig := spconfig pc nil (spstate r m w) no no
+def blAtSite (chain : NList) (pc : Nat) (r m w : SpMap) : SpConfig := spconfig pc chain (spstate r m w) no no
+def blAt : Nat -> SpMap -> SpMap -> SpMap -> SpConfig := blAtSite nil
+def blIn (base : Nat) (chain : NList) (pc : Nat) : SpMap -> SpMap -> SpMap -> SpConfig :=
+  blAtSite chain (add base pc)
 def blPermit : SxPermit := fun (c : SpConfig) (write : Bit) (a n : Nat) => yes
 def blQuiet (c : SpConfig) : Bit := no
 def blMachine (b : Nat) (i : SeImage) (raw : SpEval) (env : SpEnv) : SpStep :=
@@ -44,14 +47,18 @@ theorem blFinal (z : SpHistory) : forall (h : SpHistory), Eq SpConfig (shFinal z
     (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory)
       (ih : Eq SpConfig (shFinal z) (shFinal (shSplice h z))) => ih)
 
-theorem blStep (s : SpStep) (p : Nat) (out : BlOut) (n : Nat) (c d : SpConfig)
-    (edge : Eq SpConfig (shFinal (spRun s one c)) d) (tail : BlRun s p out n d) :
-    BlRun s p out (succ n) c :=
+# Sequence real steps with an arbitrary postcondition. The caller case
+# observes the resumed configuration, not a false segment termination.
+def BlAfter (s : SpStep) (post : SpConfig -> Prop) (n : Nat) (c : SpConfig) : Prop :=
+  post (shFinal (spRun s n c))
+
+theorem blStep (s : SpStep) (post : SpConfig -> Prop) (n : Nat) (c d : SpConfig)
+    (edge : Eq SpConfig (shFinal (spRun s one c)) d) (tail : BlAfter s post n d) :
+    BlAfter s post (succ n) c :=
   let h := spRun s one c;
   let z := spRun s n (shFinal h);
-  let P := fun (e : SpConfig) => Eq BlOut (blSee p e) out;
-  shSplit s n one c (fun (run : SpHistory) => P (shFinal run))
-    (blFinal z h P (symm SpConfig (shFinal h) d edge (BlRun s p out n) tail))
+  shSplit s n one c (fun (run : SpHistory) => post (shFinal run))
+    (blFinal z h post (symm SpConfig (shFinal h) d edge (BlAfter s post n) tail))
 
 # Stack geometry. The seven local slots are below the saved frame pointer.
 # The hypotheses refer only to addresses, word bounds and initial inputs.
@@ -112,13 +119,12 @@ def BlInputs (r m : SpMap) (p : Nat) (Q : Prop) : Prop :=
 # separate from the register/memory proof to avoid unfolding the linker
 # and instruction decoder in every continuation. No oracle for transitions.
 
-
-def blHead (pc : Nat) (r m w ip : SpMap) (raw : SpEval) (env : SpEnv) (site : SxSite) : SpConfig :=
-  shFinal (spRun (sxMachine (fun (i : Nat) => site) ip blPermit raw blQuiet env) one (blAt pc r m w))
-theorem blPeek (code : SxCode) (pc : Nat) (r m w ip : SpMap) (raw : SpEval) (env : SpEnv) (site : SxSite) (d : SpConfig)
-    (get : Eq SxSite (code pc) site) (step : Eq SpConfig (blHead pc r m w ip raw env site) d) :
-    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blAt pc r m w))) d :=
-  symm SxSite (code pc) site get (fun (u : SxSite) => Eq SpConfig (blHead pc r m w ip raw env u) d) step
+def blHead (chain : NList) (pc : Nat) (r m w ip : SpMap) (raw : SpEval) (env : SpEnv) (site : SxSite) : SpConfig :=
+  shFinal (spRun (sxMachine (fun (i : Nat) => site) ip blPermit raw blQuiet env) one (blAtSite chain pc r m w))
+theorem blPeek (chain : NList) (code : SxCode) (pc : Nat) (r m w ip : SpMap) (raw : SpEval) (env : SpEnv) (site : SxSite) (d : SpConfig)
+    (get : Eq SxSite (code pc) site) (step : Eq SpConfig (blHead chain pc r m w ip raw env site) d) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blAtSite chain pc r m w))) d :=
+  symm SxSite (code pc) site get (fun (u : SxSite) => Eq SpConfig (blHead chain pc r m w ip raw env u) d) step
 
 # Resolve the emitted fragment at any base and with any address resolver.
 # All operands are local to this straight-line routine. No call or branch
@@ -174,7 +180,6 @@ theorem blFlat (b : Nat) : Eq SiImage (seLink b blImage) blLinked := blLayout (s
 # suffixes are instruction counts. Do not collapse the two stores, or
 # assume future input reads come from unmodified RAM.
 
-
 def blTape (ip : SpMap) (raw : SpEval) (env : SpEnv) : SpStep :=
   sxMachine (siCode blLinked) ip blPermit raw blQuiet env
 def blXf (r m : SpMap) : Nat := r four
@@ -191,222 +196,264 @@ def blXreply (r m : SpMap) : Nat := srLoad m (blXar r m) eight
 def blXsize (r m : SpMap) : Nat := swMul (blXwidth r m) (blXheight r m)
 def blXcount (r m : SpMap) : Nat := swMul (blXsize r m) four
 def blXab (r m : SpMap) : Nat := swAdd (blXreply r m) ib1c
-def blXc0 (r m world : SpMap) : SpConfig := blAt zero r m world
+def blXc0 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain zero r m world
 def blXm1 (r m : SpMap) : SpMap := srStore m (blSlot r ib00) eight (r eight)
 def blXr1 (r m : SpMap) : SpMap := upd r seven (blBase r)
-def blXc1 (r m world : SpMap) : SpConfig := blAt ib01 (blXr1 r m) (blXm1 r m) world
+def blXc1 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib01 (blXr1 r m) (blXm1 r m) world
 def blXr2 (r m : SpMap) : SpMap := upd (blXr1 r m) eight (blBase r)
-def blXc2 (r m world : SpMap) : SpConfig := blAt ib02 (blXr2 r m) (blXm1 r m) world
+def blXc2 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib02 (blXr2 r m) (blXm1 r m) world
 def blXr3 (r m : SpMap) : SpMap := upd (blXr2 r m) seven (swSub (blBase r) ib40)
-def blXc3 (r m world : SpMap) : SpConfig := blAt ib03 (blXr3 r m) (blXm1 r m) world
+def blXc3 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib03 (blXr3 r m) (blXm1 r m) world
 def blXm4 (r m : SpMap) : SpMap := srStore (blXm1 r m) (blSlot r ib08) eight (blXf r m)
-def blXc4 (r m world : SpMap) : SpConfig := blAt ib04 (blXr3 r m) (blXm4 r m) world
+def blXc4 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib04 (blXr3 r m) (blXm4 r m) world
 def blXm5 (r m : SpMap) : SpMap := srStore (blXm4 r m) (blSlot r ib10) eight (blXdoc r m)
-def blXc5 (r m world : SpMap) : SpConfig := blAt ib05 (blXr3 r m) (blXm5 r m) world
+def blXc5 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib05 (blXr3 r m) (blXm5 r m) world
 def blXr6 (r m : SpMap) : SpMap := upd (blXr3 r m) zero (blXdoc r m)
-def blXc6 (r m world : SpMap) : SpConfig := blAt ib06 (blXr6 r m) (blXm5 r m) world
+def blXc6 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib06 (blXr6 r m) (blXm5 r m) world
 def blXr7 (r m : SpMap) : SpMap := upd (blXr6 r m) zero (blXwidth r m)
-def blXc7 (r m world : SpMap) : SpConfig := blAt ib07 (blXr7 r m) (blXm5 r m) world
+def blXc7 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib07 (blXr7 r m) (blXm5 r m) world
 def blXm8 (r m : SpMap) : SpMap := srStore (blXm5 r m) (blSlot r ib18) eight (blXwidth r m)
-def blXc8 (r m world : SpMap) : SpConfig := blAt ib08 (blXr7 r m) (blXm8 r m) world
+def blXc8 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib08 (blXr7 r m) (blXm8 r m) world
 def blXr9 (r m : SpMap) : SpMap := upd (blXr7 r m) zero (blXdoc r m)
-def blXc9 (r m world : SpMap) : SpConfig := blAt ib09 (blXr9 r m) (blXm8 r m) world
+def blXc9 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib09 (blXr9 r m) (blXm8 r m) world
 def blXr10 (r m : SpMap) : SpMap := upd (blXr9 r m) zero (blXheight r m)
-def blXc10 (r m world : SpMap) : SpConfig := blAt ib0a (blXr10 r m) (blXm8 r m) world
+def blXc10 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib0a (blXr10 r m) (blXm8 r m) world
 def blXm11 (r m : SpMap) : SpMap := srStore (blXm8 r m) (blSlot r ib20) eight (blXheight r m)
-def blXc11 (r m world : SpMap) : SpConfig := blAt ib0b (blXr10 r m) (blXm11 r m) world
+def blXc11 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib0b (blXr10 r m) (blXm11 r m) world
 def blXr12 (r m : SpMap) : SpMap := upd (blXr10 r m) zero (blXwidth r m)
-def blXc12 (r m world : SpMap) : SpConfig := blAt ib0c (blXr12 r m) (blXm11 r m) world
+def blXc12 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib0c (blXr12 r m) (blXm11 r m) world
 def blXr13 (r m : SpMap) : SpMap := upd (blXr12 r m) one (blXheight r m)
-def blXc13 (r m world : SpMap) : SpConfig := blAt ib0d (blXr13 r m) (blXm11 r m) world
+def blXc13 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib0d (blXr13 r m) (blXm11 r m) world
 def blXr14 (r m : SpMap) : SpMap := upd (blXr13 r m) zero (blXsize r m)
-def blXc14 (r m world : SpMap) : SpConfig := blAt ib0e (blXr14 r m) (blXm11 r m) world
+def blXc14 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib0e (blXr14 r m) (blXm11 r m) world
 def blXm15 (r m : SpMap) : SpMap := srStore (blXm11 r m) (blSlot r ib28) eight (blXsize r m)
-def blXc15 (r m world : SpMap) : SpConfig := blAt ib0f (blXr14 r m) (blXm15 r m) world
+def blXc15 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib0f (blXr14 r m) (blXm15 r m) world
 def blXr16 (r m : SpMap) : SpMap := upd (blXr14 r m) zero (blXsize r m)
-def blXc16 (r m world : SpMap) : SpConfig := blAt ib10 (blXr16 r m) (blXm15 r m) world
+def blXc16 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib10 (blXr16 r m) (blXm15 r m) world
 def blXr17 (r m : SpMap) : SpMap := upd (blXr16 r m) one four
-def blXc17 (r m world : SpMap) : SpConfig := blAt ib11 (blXr17 r m) (blXm15 r m) world
+def blXc17 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib11 (blXr17 r m) (blXm15 r m) world
 def blXr18 (r m : SpMap) : SpMap := upd (blXr17 r m) zero (blXcount r m)
-def blXc18 (r m world : SpMap) : SpConfig := blAt ib12 (blXr18 r m) (blXm15 r m) world
+def blXc18 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib12 (blXr18 r m) (blXm15 r m) world
 def blXm19 (r m : SpMap) : SpMap := srStore (blXm15 r m) (blSlot r ib28) eight (blXcount r m)
-def blXc19 (r m world : SpMap) : SpConfig := blAt ib13 (blXr18 r m) (blXm19 r m) world
+def blXc19 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib13 (blXr18 r m) (blXm19 r m) world
 def blXr20 (r m : SpMap) : SpMap := upd (blXr18 r m) zero (blXdoc r m)
-def blXc20 (r m world : SpMap) : SpConfig := blAt ib14 (blXr20 r m) (blXm19 r m) world
+def blXc20 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib14 (blXr20 r m) (blXm19 r m) world
 def blXr21 (r m : SpMap) : SpMap := upd (blXr20 r m) zero (blXpixels r m)
-def blXc21 (r m world : SpMap) : SpConfig := blAt ib15 (blXr21 r m) (blXm19 r m) world
+def blXc21 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib15 (blXr21 r m) (blXm19 r m) world
 def blXm22 (r m : SpMap) : SpMap := srStore (blXm19 r m) (blSlot r ib30) eight (blXpixels r m)
-def blXc22 (r m world : SpMap) : SpConfig := blAt ib16 (blXr21 r m) (blXm22 r m) world
+def blXc22 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib16 (blXr21 r m) (blXm22 r m) world
 def blXr23 (r m : SpMap) : SpMap := upd (blXr21 r m) zero (blXf r m)
-def blXc23 (r m world : SpMap) : SpConfig := blAt ib17 (blXr23 r m) (blXm22 r m) world
+def blXc23 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib17 (blXr23 r m) (blXm22 r m) world
 def blXr24 (r m : SpMap) : SpMap := upd (blXr23 r m) zero (blXreply r m)
-def blXc24 (r m world : SpMap) : SpConfig := blAt ib18 (blXr24 r m) (blXm22 r m) world
+def blXc24 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib18 (blXr24 r m) (blXm22 r m) world
 def blXm25 (r m : SpMap) : SpMap := srStore (blXm22 r m) (blSlot r ib38) eight (blXreply r m)
-def blXc25 (r m world : SpMap) : SpConfig := blAt ib19 (blXr24 r m) (blXm25 r m) world
+def blXc25 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib19 (blXr24 r m) (blXm25 r m) world
 def blXr26 (r m : SpMap) : SpMap := upd (blXr24 r m) zero (blXf r m)
-def blXc26 (r m world : SpMap) : SpConfig := blAt ib1a (blXr26 r m) (blXm25 r m) world
+def blXc26 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib1a (blXr26 r m) (blXm25 r m) world
 def blXr27 (r m : SpMap) : SpMap := upd (blXr26 r m) one (blXpixels r m)
-def blXc27 (r m world : SpMap) : SpConfig := blAt ib1b (blXr27 r m) (blXm25 r m) world
+def blXc27 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib1b (blXr27 r m) (blXm25 r m) world
 def blXm28 (r m : SpMap) : SpMap := srStore (blXm25 r m) (blXaf r m) eight (blXpixels r m)
-def blXc28 (r m world : SpMap) : SpConfig := blAt ib1c (blXr27 r m) (blXm28 r m) world
+def blXc28 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib1c (blXr27 r m) (blXm28 r m) world
 def blXr29 (r m : SpMap) : SpMap := upd (blXr27 r m) zero (blXreply r m)
-def blXc29 (r m world : SpMap) : SpConfig := blAt ib1d (blXr29 r m) (blXm28 r m) world
+def blXc29 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib1d (blXr29 r m) (blXm28 r m) world
 def blXr30 (r m : SpMap) : SpMap := upd (blXr29 r m) one (blXcount r m)
-def blXc30 (r m world : SpMap) : SpConfig := blAt ib1e (blXr30 r m) (blXm28 r m) world
+def blXc30 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib1e (blXr30 r m) (blXm28 r m) world
 def blXm31 (r m : SpMap) : SpMap := srStore (blXm28 r m) (blXab r m) four (blXcount r m)
-def blXc31 (r m world : SpMap) : SpConfig := blAt ib1f (blXr30 r m) (blXm31 r m) world
+def blXc31 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib1f (blXr30 r m) (blXm31 r m) world
 def blXr32 (r m : SpMap) : SpMap := upd (blXr30 r m) zero one
-def blXc32 (r m world : SpMap) : SpConfig := blAt ib20 (blXr32 r m) (blXm31 r m) world
+def blXc32 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib20 (blXr32 r m) (blXm31 r m) world
 def blXr33 (r m : SpMap) : SpMap := upd (upd (blXr32 r m) seven (swAdd (blBase r) eight)) eight (srLoad (blXm31 r m) (blBase r) eight)
-def blXc33 (r m world : SpMap) : SpConfig := blAt ib21 (blXr33 r m) (blXm31 r m) world
+def blXc33 (base : Nat) (chain : NList) (r m world : SpMap) : SpConfig := blIn base chain ib21 (blXr33 r m) (blXm31 r m) world
 def blXr34 (r m : SpMap) : SpMap := upd (blXr33 r m) seven (swAdd ((blXr33 r m) seven) eight)
 def blXc34 (r m world : SpMap) : SpConfig := spconfig ib21 nil (spstate (blXr34 r m) (blXm31 r m) world) yes no
 
 # Actual one-site endpoints. The named cuts bound proof-kernel work.
 
-theorem blEdge1 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc0 r m world))) (blXc1 r m world) :=
-  blPeek (siCode blLinked) zero r m world ip raw env blT0 (blXc1 r m world)
-      (refl SxSite blT0) (refl SpConfig (blXc1 r m world))
+theorem blEdge1 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib00)) blT0)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc0 base chain r m world))) (blXc1 base chain r m world) :=
+  blPeek chain code (add base ib00) r m world ip raw env blT0 (blXc1 base chain r m world)
+      site (refl SpConfig (blXc1 base chain r m world))
 
-theorem blEdge2 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc1 r m world))) (blXc2 r m world) :=
-  blPeek (siCode blLinked) ib01 (blXr1 r m) (blXm1 r m) world ip raw env blT1 (blXc2 r m world)
-      (refl SxSite blT1) (refl SpConfig (blXc2 r m world))
+theorem blEdge2 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib01)) blT1)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc1 base chain r m world))) (blXc2 base chain r m world) :=
+  blPeek chain code (add base ib01) (blXr1 r m) (blXm1 r m) world ip raw env blT1 (blXc2 base chain r m world)
+      site (refl SpConfig (blXc2 base chain r m world))
 
-theorem blEdge3 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc2 r m world))) (blXc3 r m world) :=
-  blPeek (siCode blLinked) ib02 (blXr2 r m) (blXm1 r m) world ip raw env blT2 (blXc3 r m world)
-      (refl SxSite blT2) (refl SpConfig (blXc3 r m world))
+theorem blEdge3 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib02)) blT2)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc2 base chain r m world))) (blXc3 base chain r m world) :=
+  blPeek chain code (add base ib02) (blXr2 r m) (blXm1 r m) world ip raw env blT2 (blXc3 base chain r m world)
+      site (refl SpConfig (blXc3 base chain r m world))
 
-theorem blEdge4 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc3 r m world))) (blXc4 r m world) :=
-  blPeek (siCode blLinked) ib03 (blXr3 r m) (blXm1 r m) world ip raw env blT3 (blXc4 r m world)
-      (refl SxSite blT3) (refl SpConfig (blXc4 r m world))
+theorem blEdge4 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib03)) blT3)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc3 base chain r m world))) (blXc4 base chain r m world) :=
+  blPeek chain code (add base ib03) (blXr3 r m) (blXm1 r m) world ip raw env blT3 (blXc4 base chain r m world)
+      site (refl SpConfig (blXc4 base chain r m world))
 
-theorem blEdge5 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc4 r m world))) (blXc5 r m world) :=
-  blPeek (siCode blLinked) ib04 (blXr3 r m) (blXm4 r m) world ip raw env blT4 (blXc5 r m world)
-      (refl SxSite blT4) (refl SpConfig (blXc5 r m world))
+theorem blEdge5 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib04)) blT4)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc4 base chain r m world))) (blXc5 base chain r m world) :=
+  blPeek chain code (add base ib04) (blXr3 r m) (blXm4 r m) world ip raw env blT4 (blXc5 base chain r m world)
+      site (refl SpConfig (blXc5 base chain r m world))
 
-theorem blEdge6 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge6 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib05)) blT5)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
     (sd : Lt (r three) swBase) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc5 r m world))) (blXc6 r m world) :=
-  blPeek (siCode blLinked) ib05 (blXr3 r m) (blXm5 r m) world ip raw env blT5 (blXc6 r m world)
-      (refl SxSite blT5)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib06 (upd (blXr3 r m) zero x) (blXm5 r m) world) (srLoad (blXm5 r m) (blSlot r ib10) eight) (blXdoc r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc5 base chain r m world))) (blXc6 base chain r m world) :=
+  blPeek chain code (add base ib05) (blXr3 r m) (blXm5 r m) world ip raw env blT5 (blXc6 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib06 (upd (blXr3 r m) zero x) (blXm5 r m) world) (srLoad (blXm5 r m) (blSlot r ib10) eight) (blXdoc r m)
         ((brRead (blXm4 r m) (blSlot r ib10) (blXdoc r m) sd)))
 
-theorem blEdge7 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge7 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib06)) blT6)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
     (dw : BlData r (swAdd (r three) ib48)) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc6 r m world))) (blXc7 r m world) :=
-  blPeek (siCode blLinked) ib06 (blXr6 r m) (blXm5 r m) world ip raw env blT6 (blXc7 r m world)
-      (refl SxSite blT6)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib07 (upd (blXr6 r m) zero x) (blXm5 r m) world) (srLoad (blXm5 r m) (blXaw r m) eight) (blXwidth r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc6 base chain r m world))) (blXc7 base chain r m world) :=
+  blPeek chain code (add base ib06) (blXr6 r m) (blXm5 r m) world ip raw env blT6 (blXc7 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib07 (upd (blXr6 r m) zero x) (blXm5 r m) world) (srLoad (blXm5 r m) (blXaw r m) eight) (blXwidth r m)
         ((blMiss (blXm4 r m) (blXaw r m) (blSlot r ib10) (blXdoc r m) (blXwidth r m) (dw ib10 decide)
       (blMiss (blXm1 r m) (blXaw r m) (blSlot r ib08) (blXf r m) (blXwidth r m) (dw ib08 decide)
       (blMiss m (blXaw r m) (blSlot r ib00) (r eight) (blXwidth r m) (dw ib00 decide)
       (refl Nat (blXwidth r m)))))))
 
-theorem blEdge8 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc7 r m world))) (blXc8 r m world) :=
-  blPeek (siCode blLinked) ib07 (blXr7 r m) (blXm5 r m) world ip raw env blT7 (blXc8 r m world)
-      (refl SxSite blT7) (refl SpConfig (blXc8 r m world))
+theorem blEdge8 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib07)) blT7)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc7 base chain r m world))) (blXc8 base chain r m world) :=
+  blPeek chain code (add base ib07) (blXr7 r m) (blXm5 r m) world ip raw env blT7 (blXc8 base chain r m world)
+      site (refl SpConfig (blXc8 base chain r m world))
 
-theorem blEdge9 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge9 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib08)) blT8)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
     (sd : Lt (r three) swBase) (stack : BlFrame r) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc8 r m world))) (blXc9 r m world) :=
-  blPeek (siCode blLinked) ib08 (blXr7 r m) (blXm8 r m) world ip raw env blT8 (blXc9 r m world)
-      (refl SxSite blT8)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib09 (upd (blXr7 r m) zero x) (blXm8 r m) world) (srLoad (blXm8 r m) (blSlot r ib10) eight) (blXdoc r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc8 base chain r m world))) (blXc9 base chain r m world) :=
+  blPeek chain code (add base ib08) (blXr7 r m) (blXm8 r m) world ip raw env blT8 (blXc9 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib09 (upd (blXr7 r m) zero x) (blXm8 r m) world) (srLoad (blXm8 r m) (blSlot r ib10) eight) (blXdoc r m)
         ((blMiss (blXm5 r m) (blSlot r ib10) (blSlot r ib18) (blXwidth r m) (blXdoc r m) (stack ib10 ib18 decide decide)
       (brRead (blXm4 r m) (blSlot r ib10) (blXdoc r m) sd))))
 
-theorem blEdge10 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge10 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib09)) blT9)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
     (dh : BlData r (swAdd (r three) ib50)) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc9 r m world))) (blXc10 r m world) :=
-  blPeek (siCode blLinked) ib09 (blXr9 r m) (blXm8 r m) world ip raw env blT9 (blXc10 r m world)
-      (refl SxSite blT9)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib0a (upd (blXr9 r m) zero x) (blXm8 r m) world) (srLoad (blXm8 r m) (blXah r m) eight) (blXheight r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc9 base chain r m world))) (blXc10 base chain r m world) :=
+  blPeek chain code (add base ib09) (blXr9 r m) (blXm8 r m) world ip raw env blT9 (blXc10 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib0a (upd (blXr9 r m) zero x) (blXm8 r m) world) (srLoad (blXm8 r m) (blXah r m) eight) (blXheight r m)
         ((blMiss (blXm5 r m) (blXah r m) (blSlot r ib18) (blXwidth r m) (blXheight r m) (dh ib18 decide)
       (blMiss (blXm4 r m) (blXah r m) (blSlot r ib10) (blXdoc r m) (blXheight r m) (dh ib10 decide)
       (blMiss (blXm1 r m) (blXah r m) (blSlot r ib08) (blXf r m) (blXheight r m) (dh ib08 decide)
       (blMiss m (blXah r m) (blSlot r ib00) (r eight) (blXheight r m) (dh ib00 decide)
       (refl Nat (blXheight r m))))))))
 
-theorem blEdge11 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc10 r m world))) (blXc11 r m world) :=
-  blPeek (siCode blLinked) ib0a (blXr10 r m) (blXm8 r m) world ip raw env blT10 (blXc11 r m world)
-      (refl SxSite blT10) (refl SpConfig (blXc11 r m world))
+theorem blEdge11 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib0a)) blT10)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc10 base chain r m world))) (blXc11 base chain r m world) :=
+  blPeek chain code (add base ib0a) (blXr10 r m) (blXm8 r m) world ip raw env blT10 (blXc11 base chain r m world)
+      site (refl SpConfig (blXc11 base chain r m world))
 
-theorem blEdge12 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge12 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib0b)) blT11)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
     (words : forall (a : Nat), Lt (srLoad m a eight) swBase) (stack : BlFrame r) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc11 r m world))) (blXc12 r m world) :=
-  blPeek (siCode blLinked) ib0b (blXr10 r m) (blXm11 r m) world ip raw env blT11 (blXc12 r m world)
-      (refl SxSite blT11)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib0c (upd (blXr10 r m) zero x) (blXm11 r m) world) (srLoad (blXm11 r m) (blSlot r ib18) eight) (blXwidth r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc11 base chain r m world))) (blXc12 base chain r m world) :=
+  blPeek chain code (add base ib0b) (blXr10 r m) (blXm11 r m) world ip raw env blT11 (blXc12 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib0c (upd (blXr10 r m) zero x) (blXm11 r m) world) (srLoad (blXm11 r m) (blSlot r ib18) eight) (blXwidth r m)
         ((blMiss (blXm8 r m) (blSlot r ib18) (blSlot r ib20) (blXheight r m) (blXwidth r m) (stack ib18 ib20 decide decide)
       (brRead (blXm5 r m) (blSlot r ib18) (blXwidth r m) (words (blXaw r m))))))
 
-theorem blEdge13 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge13 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib0c)) blT12)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
     (words : forall (a : Nat), Lt (srLoad m a eight) swBase) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc12 r m world))) (blXc13 r m world) :=
-  blPeek (siCode blLinked) ib0c (blXr12 r m) (blXm11 r m) world ip raw env blT12 (blXc13 r m world)
-      (refl SxSite blT12)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib0d (upd (blXr12 r m) one x) (blXm11 r m) world) (srLoad (blXm11 r m) (blSlot r ib20) eight) (blXheight r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc12 base chain r m world))) (blXc13 base chain r m world) :=
+  blPeek chain code (add base ib0c) (blXr12 r m) (blXm11 r m) world ip raw env blT12 (blXc13 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib0d (upd (blXr12 r m) one x) (blXm11 r m) world) (srLoad (blXm11 r m) (blSlot r ib20) eight) (blXheight r m)
         ((brRead (blXm8 r m) (blSlot r ib20) (blXheight r m) (words (blXah r m)))))
 
-theorem blEdge14 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc13 r m world))) (blXc14 r m world) :=
-  blPeek (siCode blLinked) ib0d (blXr13 r m) (blXm11 r m) world ip raw env blT13 (blXc14 r m world)
-      (refl SxSite blT13) (refl SpConfig (blXc14 r m world))
+theorem blEdge14 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib0d)) blT13)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc13 base chain r m world))) (blXc14 base chain r m world) :=
+  blPeek chain code (add base ib0d) (blXr13 r m) (blXm11 r m) world ip raw env blT13 (blXc14 base chain r m world)
+      site (refl SpConfig (blXc14 base chain r m world))
 
-theorem blEdge15 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc14 r m world))) (blXc15 r m world) :=
-  blPeek (siCode blLinked) ib0e (blXr14 r m) (blXm11 r m) world ip raw env blT14 (blXc15 r m world)
-      (refl SxSite blT14) (refl SpConfig (blXc15 r m world))
+theorem blEdge15 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib0e)) blT14)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc14 base chain r m world))) (blXc15 base chain r m world) :=
+  blPeek chain code (add base ib0e) (blXr14 r m) (blXm11 r m) world ip raw env blT14 (blXc15 base chain r m world)
+      site (refl SpConfig (blXc15 base chain r m world))
 
-theorem blEdge16 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge16 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib0f)) blT15)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
      :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc15 r m world))) (blXc16 r m world) :=
-  blPeek (siCode blLinked) ib0f (blXr14 r m) (blXm15 r m) world ip raw env blT15 (blXc16 r m world)
-      (refl SxSite blT15)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib10 (upd (blXr14 r m) zero x) (blXm15 r m) world) (srLoad (blXm15 r m) (blSlot r ib28) eight) (blXsize r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc15 base chain r m world))) (blXc16 base chain r m world) :=
+  blPeek chain code (add base ib0f) (blXr14 r m) (blXm15 r m) world ip raw env blT15 (blXc16 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib10 (upd (blXr14 r m) zero x) (blXm15 r m) world) (srLoad (blXm15 r m) (blSlot r ib28) eight) (blXsize r m)
         ((brRead (blXm11 r m) (blSlot r ib28) (blXsize r m) (blMul (blXwidth r m) (blXheight r m)))))
 
-theorem blEdge17 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc16 r m world))) (blXc17 r m world) :=
-  blPeek (siCode blLinked) ib10 (blXr16 r m) (blXm15 r m) world ip raw env blT16 (blXc17 r m world)
-      (refl SxSite blT16) (refl SpConfig (blXc17 r m world))
+theorem blEdge17 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib10)) blT16)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc16 base chain r m world))) (blXc17 base chain r m world) :=
+  blPeek chain code (add base ib10) (blXr16 r m) (blXm15 r m) world ip raw env blT16 (blXc17 base chain r m world)
+      site (refl SpConfig (blXc17 base chain r m world))
 
-theorem blEdge18 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc17 r m world))) (blXc18 r m world) :=
-  blPeek (siCode blLinked) ib11 (blXr17 r m) (blXm15 r m) world ip raw env blT17 (blXc18 r m world)
-      (refl SxSite blT17) (refl SpConfig (blXc18 r m world))
+theorem blEdge18 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib11)) blT17)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc17 base chain r m world))) (blXc18 base chain r m world) :=
+  blPeek chain code (add base ib11) (blXr17 r m) (blXm15 r m) world ip raw env blT17 (blXc18 base chain r m world)
+      site (refl SpConfig (blXc18 base chain r m world))
 
-theorem blEdge19 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc18 r m world))) (blXc19 r m world) :=
-  blPeek (siCode blLinked) ib12 (blXr18 r m) (blXm15 r m) world ip raw env blT18 (blXc19 r m world)
-      (refl SxSite blT18) (refl SpConfig (blXc19 r m world))
+theorem blEdge19 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib12)) blT18)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc18 base chain r m world))) (blXc19 base chain r m world) :=
+  blPeek chain code (add base ib12) (blXr18 r m) (blXm15 r m) world ip raw env blT18 (blXc19 base chain r m world)
+      site (refl SpConfig (blXc19 base chain r m world))
 
-theorem blEdge20 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge20 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib13)) blT19)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
     (sd : Lt (r three) swBase) (stack : BlFrame r) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc19 r m world))) (blXc20 r m world) :=
-  blPeek (siCode blLinked) ib13 (blXr18 r m) (blXm19 r m) world ip raw env blT19 (blXc20 r m world)
-      (refl SxSite blT19)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib14 (upd (blXr18 r m) zero x) (blXm19 r m) world) (srLoad (blXm19 r m) (blSlot r ib10) eight) (blXdoc r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc19 base chain r m world))) (blXc20 base chain r m world) :=
+  blPeek chain code (add base ib13) (blXr18 r m) (blXm19 r m) world ip raw env blT19 (blXc20 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib14 (upd (blXr18 r m) zero x) (blXm19 r m) world) (srLoad (blXm19 r m) (blSlot r ib10) eight) (blXdoc r m)
         ((blMiss (blXm15 r m) (blSlot r ib10) (blSlot r ib28) (blXcount r m) (blXdoc r m) (stack ib10 ib28 decide decide)
       (blMiss (blXm11 r m) (blSlot r ib10) (blSlot r ib28) (blXsize r m) (blXdoc r m) (stack ib10 ib28 decide decide)
       (blMiss (blXm8 r m) (blSlot r ib10) (blSlot r ib20) (blXheight r m) (blXdoc r m) (stack ib10 ib20 decide decide)
       (blMiss (blXm5 r m) (blSlot r ib10) (blSlot r ib18) (blXwidth r m) (blXdoc r m) (stack ib10 ib18 decide decide)
       (brRead (blXm4 r m) (blSlot r ib10) (blXdoc r m) sd)))))))
 
-theorem blEdge21 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge21 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib14)) blT20)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
     (dp : BlData r (swAdd (r three) ib90)) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc20 r m world))) (blXc21 r m world) :=
-  blPeek (siCode blLinked) ib14 (blXr20 r m) (blXm19 r m) world ip raw env blT20 (blXc21 r m world)
-      (refl SxSite blT20)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib15 (upd (blXr20 r m) zero x) (blXm19 r m) world) (srLoad (blXm19 r m) (blXap r m) eight) (blXpixels r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc20 base chain r m world))) (blXc21 base chain r m world) :=
+  blPeek chain code (add base ib14) (blXr20 r m) (blXm19 r m) world ip raw env blT20 (blXc21 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib15 (upd (blXr20 r m) zero x) (blXm19 r m) world) (srLoad (blXm19 r m) (blXap r m) eight) (blXpixels r m)
         ((blMiss (blXm15 r m) (blXap r m) (blSlot r ib28) (blXcount r m) (blXpixels r m) (dp ib28 decide)
       (blMiss (blXm11 r m) (blXap r m) (blSlot r ib28) (blXsize r m) (blXpixels r m) (dp ib28 decide)
       (blMiss (blXm8 r m) (blXap r m) (blSlot r ib20) (blXheight r m) (blXpixels r m) (dp ib20 decide)
@@ -416,17 +463,21 @@ theorem blEdge21 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
       (blMiss m (blXap r m) (blSlot r ib00) (r eight) (blXpixels r m) (dp ib00 decide)
       (refl Nat (blXpixels r m)))))))))))
 
-theorem blEdge22 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc21 r m world))) (blXc22 r m world) :=
-  blPeek (siCode blLinked) ib15 (blXr21 r m) (blXm19 r m) world ip raw env blT21 (blXc22 r m world)
-      (refl SxSite blT21) (refl SpConfig (blXc22 r m world))
+theorem blEdge22 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib15)) blT21)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc21 base chain r m world))) (blXc22 base chain r m world) :=
+  blPeek chain code (add base ib15) (blXr21 r m) (blXm19 r m) world ip raw env blT21 (blXc22 base chain r m world)
+      site (refl SpConfig (blXc22 base chain r m world))
 
-theorem blEdge23 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge23 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib16)) blT22)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
     (sf : Lt (r four) swBase) (stack : BlFrame r) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc22 r m world))) (blXc23 r m world) :=
-  blPeek (siCode blLinked) ib16 (blXr21 r m) (blXm22 r m) world ip raw env blT22 (blXc23 r m world)
-      (refl SxSite blT22)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib17 (upd (blXr21 r m) zero x) (blXm22 r m) world) (srLoad (blXm22 r m) (blSlot r ib08) eight) (blXf r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc22 base chain r m world))) (blXc23 base chain r m world) :=
+  blPeek chain code (add base ib16) (blXr21 r m) (blXm22 r m) world ip raw env blT22 (blXc23 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib17 (upd (blXr21 r m) zero x) (blXm22 r m) world) (srLoad (blXm22 r m) (blSlot r ib08) eight) (blXf r m)
         ((blMiss (blXm19 r m) (blSlot r ib08) (blSlot r ib30) (blXpixels r m) (blXf r m) (stack ib08 ib30 decide decide)
       (blMiss (blXm15 r m) (blSlot r ib08) (blSlot r ib28) (blXcount r m) (blXf r m) (stack ib08 ib28 decide decide)
       (blMiss (blXm11 r m) (blSlot r ib08) (blSlot r ib28) (blXsize r m) (blXf r m) (stack ib08 ib28 decide decide)
@@ -435,12 +486,14 @@ theorem blEdge23 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
       (blMiss (blXm4 r m) (blSlot r ib08) (blSlot r ib10) (blXdoc r m) (blXf r m) (stack ib08 ib10 decide decide)
       (brRead (blXm1 r m) (blSlot r ib08) (blXf r m) sf)))))))))
 
-theorem blEdge24 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge24 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib17)) blT23)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
     (dr : BlData r (swAdd (r four) ib08)) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc23 r m world))) (blXc24 r m world) :=
-  blPeek (siCode blLinked) ib17 (blXr23 r m) (blXm22 r m) world ip raw env blT23 (blXc24 r m world)
-      (refl SxSite blT23)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib18 (upd (blXr23 r m) zero x) (blXm22 r m) world) (srLoad (blXm22 r m) (blXar r m) eight) (blXreply r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc23 base chain r m world))) (blXc24 base chain r m world) :=
+  blPeek chain code (add base ib17) (blXr23 r m) (blXm22 r m) world ip raw env blT23 (blXc24 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib18 (upd (blXr23 r m) zero x) (blXm22 r m) world) (srLoad (blXm22 r m) (blXar r m) eight) (blXreply r m)
         ((blMiss (blXm19 r m) (blXar r m) (blSlot r ib30) (blXpixels r m) (blXreply r m) (dr ib30 decide)
       (blMiss (blXm15 r m) (blXar r m) (blSlot r ib28) (blXcount r m) (blXreply r m) (dr ib28 decide)
       (blMiss (blXm11 r m) (blXar r m) (blSlot r ib28) (blXsize r m) (blXreply r m) (dr ib28 decide)
@@ -451,17 +504,21 @@ theorem blEdge24 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
       (blMiss m (blXar r m) (blSlot r ib00) (r eight) (blXreply r m) (dr ib00 decide)
       (refl Nat (blXreply r m))))))))))))
 
-theorem blEdge25 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc24 r m world))) (blXc25 r m world) :=
-  blPeek (siCode blLinked) ib18 (blXr24 r m) (blXm22 r m) world ip raw env blT24 (blXc25 r m world)
-      (refl SxSite blT24) (refl SpConfig (blXc25 r m world))
+theorem blEdge25 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib18)) blT24)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc24 base chain r m world))) (blXc25 base chain r m world) :=
+  blPeek chain code (add base ib18) (blXr24 r m) (blXm22 r m) world ip raw env blT24 (blXc25 base chain r m world)
+      site (refl SpConfig (blXc25 base chain r m world))
 
-theorem blEdge26 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge26 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib19)) blT25)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
     (sf : Lt (r four) swBase) (stack : BlFrame r) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc25 r m world))) (blXc26 r m world) :=
-  blPeek (siCode blLinked) ib19 (blXr24 r m) (blXm25 r m) world ip raw env blT25 (blXc26 r m world)
-      (refl SxSite blT25)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib1a (upd (blXr24 r m) zero x) (blXm25 r m) world) (srLoad (blXm25 r m) (blSlot r ib08) eight) (blXf r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc25 base chain r m world))) (blXc26 base chain r m world) :=
+  blPeek chain code (add base ib19) (blXr24 r m) (blXm25 r m) world ip raw env blT25 (blXc26 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib1a (upd (blXr24 r m) zero x) (blXm25 r m) world) (srLoad (blXm25 r m) (blSlot r ib08) eight) (blXf r m)
         ((blMiss (blXm22 r m) (blSlot r ib08) (blSlot r ib38) (blXreply r m) (blXf r m) (stack ib08 ib38 decide decide)
       (blMiss (blXm19 r m) (blSlot r ib08) (blSlot r ib30) (blXpixels r m) (blXf r m) (stack ib08 ib30 decide decide)
       (blMiss (blXm15 r m) (blSlot r ib08) (blSlot r ib28) (blXcount r m) (blXf r m) (stack ib08 ib28 decide decide)
@@ -471,58 +528,72 @@ theorem blEdge26 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
       (blMiss (blXm4 r m) (blSlot r ib08) (blSlot r ib10) (blXdoc r m) (blXf r m) (stack ib08 ib10 decide decide)
       (brRead (blXm1 r m) (blSlot r ib08) (blXf r m) sf))))))))))
 
-theorem blEdge27 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge27 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib1a)) blT26)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
     (words : forall (a : Nat), Lt (srLoad m a eight) swBase) (stack : BlFrame r) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc26 r m world))) (blXc27 r m world) :=
-  blPeek (siCode blLinked) ib1a (blXr26 r m) (blXm25 r m) world ip raw env blT26 (blXc27 r m world)
-      (refl SxSite blT26)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib1b (upd (blXr26 r m) one x) (blXm25 r m) world) (srLoad (blXm25 r m) (blSlot r ib30) eight) (blXpixels r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc26 base chain r m world))) (blXc27 base chain r m world) :=
+  blPeek chain code (add base ib1a) (blXr26 r m) (blXm25 r m) world ip raw env blT26 (blXc27 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib1b (upd (blXr26 r m) one x) (blXm25 r m) world) (srLoad (blXm25 r m) (blSlot r ib30) eight) (blXpixels r m)
         ((blMiss (blXm22 r m) (blSlot r ib30) (blSlot r ib38) (blXreply r m) (blXpixels r m) (stack ib30 ib38 decide decide)
       (brRead (blXm19 r m) (blSlot r ib30) (blXpixels r m) (words (blXap r m))))))
 
-theorem blEdge28 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc27 r m world))) (blXc28 r m world) :=
-  blPeek (siCode blLinked) ib1b (blXr27 r m) (blXm25 r m) world ip raw env blT27 (blXc28 r m world)
-      (refl SxSite blT27) (refl SpConfig (blXc28 r m world))
+theorem blEdge28 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib1b)) blT27)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc27 base chain r m world))) (blXc28 base chain r m world) :=
+  blPeek chain code (add base ib1b) (blXr27 r m) (blXm25 r m) world ip raw env blT27 (blXc28 base chain r m world)
+      site (refl SpConfig (blXc28 base chain r m world))
 
-theorem blEdge29 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge29 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib1c)) blT28)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
     (words : forall (a : Nat), Lt (srLoad m a eight) swBase) (dst : BlReturn r) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc28 r m world))) (blXc29 r m world) :=
-  blPeek (siCode blLinked) ib1c (blXr27 r m) (blXm28 r m) world ip raw env blT28 (blXc29 r m world)
-      (refl SxSite blT28)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib1d (upd (blXr27 r m) zero x) (blXm28 r m) world) (srLoad (blXm28 r m) (blSlot r ib38) eight) (blXreply r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc28 base chain r m world))) (blXc29 base chain r m world) :=
+  blPeek chain code (add base ib1c) (blXr27 r m) (blXm28 r m) world ip raw env blT28 (blXc29 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib1d (upd (blXr27 r m) zero x) (blXm28 r m) world) (srLoad (blXm28 r m) (blSlot r ib38) eight) (blXreply r m)
         ((blMiss (blXm25 r m) (blSlot r ib38) (blXaf r m) (blXpixels r m) (blXreply r m) (dst ib38 decide)
       (brRead (blXm22 r m) (blSlot r ib38) (blXreply r m) (words (blXar r m))))))
 
-theorem blEdge30 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+theorem blEdge30 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib1d)) blT29)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
     (stack : BlFrame r) (dst : BlReturn r) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc29 r m world))) (blXc30 r m world) :=
-  blPeek (siCode blLinked) ib1d (blXr29 r m) (blXm28 r m) world ip raw env blT29 (blXc30 r m world)
-      (refl SxSite blT29)
-      (congr Nat SpConfig (fun (x : Nat) => blAt ib1e (upd (blXr29 r m) one x) (blXm28 r m) world) (srLoad (blXm28 r m) (blSlot r ib28) eight) (blXcount r m)
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc29 base chain r m world))) (blXc30 base chain r m world) :=
+  blPeek chain code (add base ib1d) (blXr29 r m) (blXm28 r m) world ip raw env blT29 (blXc30 base chain r m world)
+      site
+      (congr Nat SpConfig (fun (x : Nat) => blIn base chain ib1e (upd (blXr29 r m) one x) (blXm28 r m) world) (srLoad (blXm28 r m) (blSlot r ib28) eight) (blXcount r m)
         ((blMiss (blXm25 r m) (blSlot r ib28) (blXaf r m) (blXpixels r m) (blXcount r m) (dst ib28 decide)
       (blMiss (blXm22 r m) (blSlot r ib28) (blSlot r ib38) (blXreply r m) (blXcount r m) (stack ib28 ib38 decide decide)
       (blMiss (blXm19 r m) (blSlot r ib28) (blSlot r ib30) (blXpixels r m) (blXcount r m) (stack ib28 ib30 decide decide)
       (brRead (blXm15 r m) (blSlot r ib28) (blXcount r m) (blMul (blXsize r m) four)))))))
 
-theorem blEdge31 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc30 r m world))) (blXc31 r m world) :=
-  blPeek (siCode blLinked) ib1e (blXr30 r m) (blXm28 r m) world ip raw env blT30 (blXc31 r m world)
-      (refl SxSite blT30) (refl SpConfig (blXc31 r m world))
+theorem blEdge31 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib1e)) blT30)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc30 base chain r m world))) (blXc31 base chain r m world) :=
+  blPeek chain code (add base ib1e) (blXr30 r m) (blXm28 r m) world ip raw env blT30 (blXc31 base chain r m world)
+      site (refl SpConfig (blXc31 base chain r m world))
 
-theorem blEdge32 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc31 r m world))) (blXc32 r m world) :=
-  blPeek (siCode blLinked) ib1f (blXr30 r m) (blXm31 r m) world ip raw env blT31 (blXc32 r m world)
-      (refl SxSite blT31) (refl SpConfig (blXc32 r m world))
+theorem blEdge32 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib1f)) blT31)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc31 base chain r m world))) (blXc32 base chain r m world) :=
+  blPeek chain code (add base ib1f) (blXr30 r m) (blXm31 r m) world ip raw env blT31 (blXc32 base chain r m world)
+      site (refl SpConfig (blXc32 base chain r m world))
 
-theorem blEdge33 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc32 r m world))) (blXc33 r m world) :=
-  blPeek (siCode blLinked) ib20 (blXr32 r m) (blXm31 r m) world ip raw env blT32 (blXc33 r m world)
-      (refl SxSite blT32) (refl SpConfig (blXc33 r m world))
+theorem blEdge33 (base : Nat) (chain : NList) (code : SxCode)
+    (site : Eq SxSite (code (add base ib20)) blT32)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blXc32 base chain r m world))) (blXc33 base chain r m world) :=
+  blPeek chain code (add base ib20) (blXr32 r m) (blXm31 r m) world ip raw env blT32 (blXc33 base chain r m world)
+      site (refl SpConfig (blXc33 base chain r m world))
 
 theorem blEdge34 (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) :
-    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc33 r m world))) (blXc34 r m world) :=
-  blPeek (siCode blLinked) ib21 (blXr33 r m) (blXm31 r m) world ip raw env blT33 (blXc34 r m world)
+    Eq SpConfig (shFinal (spRun (blTape ip raw env) one (blXc33 zero nil r m world))) (blXc34 r m world) :=
+  blPeek nil (siCode blLinked) ib21 (blXr33 r m) (blXm31 r m) world ip raw env blT33 (blXc34 r m world)
       (refl SxSite blT33) (refl SpConfig (blXc34 r m world))
 
 # Apply the source interpreter to the newly reflected body, not a copy
@@ -548,83 +619,115 @@ theorem blDone (r m world : SpMap) (p : Nat) (outside : BlOutside r p) :
   let point31 := blPoint (blXm28 r m) (srStore m (blXaf r m) eight (blXpixels r m)) p (blXab r m) (blXcount r m) point28 four;
   congr Nat BlOut (blOut yes no one) ((blXm31 r m) p) (srStore (srStore m (blXaf r m) eight (blXpixels r m)) (blXab r m) four (blXcount r m) p) point31
 
+theorem blAlone : BlCode (siCode blLinked) zero :=
+  let code := siCode blLinked;
+  BlCode_mk code zero
+    (BlChunk0_mk code zero
+      (refl SxSite blT0) (refl SxSite blT1) (refl SxSite blT2) (refl SxSite blT3)
+      (refl SxSite blT4) (refl SxSite blT5) (refl SxSite blT6) (refl SxSite blT7)
+      (refl SxSite blT8) (refl SxSite blT9) (refl SxSite blT10) (refl SxSite blT11))
+    (BlChunk1_mk code zero
+      (refl SxSite blT12) (refl SxSite blT13) (refl SxSite blT14) (refl SxSite blT15)
+      (refl SxSite blT16) (refl SxSite blT17) (refl SxSite blT18) (refl SxSite blT19)
+      (refl SxSite blT20) (refl SxSite blT21) (refl SxSite blT22) (refl SxSite blT23))
+    (BlChunk2_mk code zero
+      (refl SxSite blT24) (refl SxSite blT25) (refl SxSite blT26) (refl SxSite blT27)
+      (refl SxSite blT28) (refl SxSite blT29) (refl SxSite blT30) (refl SxSite blT31)
+      (refl SxSite blT32) (refl SxSite blT33))
+
+# No empty-stack or zero-entry assumption before the last RET. A caller
+# supplies the exact site equalities for its linked ordinal range and
+# proves the last instruction separately, including sxResume's IP check.
+theorem blPrefix (base : Nat) (chain : NList) (code : SxCode) (sites : BlCode code base)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+    (sf : Lt (r four) swBase) (sd : Lt (r three) swBase) (words : forall (a : Nat), Lt (srLoad m a eight) swBase)
+    (stack : BlFrame r) (dw : BlData r (swAdd (r three) ib48)) (dh : BlData r (swAdd (r three) ib50))
+    (dp : BlData r (swAdd (r three) ib90)) (dr : BlData r (swAdd (r four) ib08)) (dst : BlReturn r)
+    (post : SpConfig -> Prop)
+    (step34 : BlAfter (sxMachine code ip blPermit raw blQuiet env) post one (blXc33 base chain r m world)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) post ib22 (blAtSite chain base r m world) :=
+  let s := sxMachine code ip blPermit raw blQuiet env;
+  let first := BlCode_first code base sites;
+  let second := BlCode_second code base sites;
+  let third := BlCode_third code base sites;
+  let step33 := blStep s post ib01 (blXc32 base chain r m world) (blXc33 base chain r m world)
+    (blEdge33 base chain code (BlChunk2_s32 code base third) ip raw env r m world) step34;
+  let step32 := blStep s post ib02 (blXc31 base chain r m world) (blXc32 base chain r m world)
+    (blEdge32 base chain code (BlChunk2_s31 code base third) ip raw env r m world) step33;
+  let step31 := blStep s post ib03 (blXc30 base chain r m world) (blXc31 base chain r m world)
+    (blEdge31 base chain code (BlChunk2_s30 code base third) ip raw env r m world) step32;
+  let step30 := blStep s post ib04 (blXc29 base chain r m world) (blXc30 base chain r m world)
+    (blEdge30 base chain code (BlChunk2_s29 code base third) ip raw env r m world stack dst) step31;
+  let step29 := blStep s post ib05 (blXc28 base chain r m world) (blXc29 base chain r m world)
+    (blEdge29 base chain code (BlChunk2_s28 code base third) ip raw env r m world words dst) step30;
+  let step28 := blStep s post ib06 (blXc27 base chain r m world) (blXc28 base chain r m world)
+    (blEdge28 base chain code (BlChunk2_s27 code base third) ip raw env r m world) step29;
+  let step27 := blStep s post ib07 (blXc26 base chain r m world) (blXc27 base chain r m world)
+    (blEdge27 base chain code (BlChunk2_s26 code base third) ip raw env r m world words stack) step28;
+  let step26 := blStep s post ib08 (blXc25 base chain r m world) (blXc26 base chain r m world)
+    (blEdge26 base chain code (BlChunk2_s25 code base third) ip raw env r m world sf stack) step27;
+  let step25 := blStep s post ib09 (blXc24 base chain r m world) (blXc25 base chain r m world)
+    (blEdge25 base chain code (BlChunk2_s24 code base third) ip raw env r m world) step26;
+  let step24 := blStep s post ib0a (blXc23 base chain r m world) (blXc24 base chain r m world)
+    (blEdge24 base chain code (BlChunk1_s23 code base second) ip raw env r m world dr) step25;
+  let step23 := blStep s post ib0b (blXc22 base chain r m world) (blXc23 base chain r m world)
+    (blEdge23 base chain code (BlChunk1_s22 code base second) ip raw env r m world sf stack) step24;
+  let step22 := blStep s post ib0c (blXc21 base chain r m world) (blXc22 base chain r m world)
+    (blEdge22 base chain code (BlChunk1_s21 code base second) ip raw env r m world) step23;
+  let step21 := blStep s post ib0d (blXc20 base chain r m world) (blXc21 base chain r m world)
+    (blEdge21 base chain code (BlChunk1_s20 code base second) ip raw env r m world dp) step22;
+  let step20 := blStep s post ib0e (blXc19 base chain r m world) (blXc20 base chain r m world)
+    (blEdge20 base chain code (BlChunk1_s19 code base second) ip raw env r m world sd stack) step21;
+  let step19 := blStep s post ib0f (blXc18 base chain r m world) (blXc19 base chain r m world)
+    (blEdge19 base chain code (BlChunk1_s18 code base second) ip raw env r m world) step20;
+  let step18 := blStep s post ib10 (blXc17 base chain r m world) (blXc18 base chain r m world)
+    (blEdge18 base chain code (BlChunk1_s17 code base second) ip raw env r m world) step19;
+  let step17 := blStep s post ib11 (blXc16 base chain r m world) (blXc17 base chain r m world)
+    (blEdge17 base chain code (BlChunk1_s16 code base second) ip raw env r m world) step18;
+  let step16 := blStep s post ib12 (blXc15 base chain r m world) (blXc16 base chain r m world)
+    (blEdge16 base chain code (BlChunk1_s15 code base second) ip raw env r m world) step17;
+  let step15 := blStep s post ib13 (blXc14 base chain r m world) (blXc15 base chain r m world)
+    (blEdge15 base chain code (BlChunk1_s14 code base second) ip raw env r m world) step16;
+  let step14 := blStep s post ib14 (blXc13 base chain r m world) (blXc14 base chain r m world)
+    (blEdge14 base chain code (BlChunk1_s13 code base second) ip raw env r m world) step15;
+  let step13 := blStep s post ib15 (blXc12 base chain r m world) (blXc13 base chain r m world)
+    (blEdge13 base chain code (BlChunk1_s12 code base second) ip raw env r m world words) step14;
+  let step12 := blStep s post ib16 (blXc11 base chain r m world) (blXc12 base chain r m world)
+    (blEdge12 base chain code (BlChunk0_s11 code base first) ip raw env r m world words stack) step13;
+  let step11 := blStep s post ib17 (blXc10 base chain r m world) (blXc11 base chain r m world)
+    (blEdge11 base chain code (BlChunk0_s10 code base first) ip raw env r m world) step12;
+  let step10 := blStep s post ib18 (blXc9 base chain r m world) (blXc10 base chain r m world)
+    (blEdge10 base chain code (BlChunk0_s9 code base first) ip raw env r m world dh) step11;
+  let step9 := blStep s post ib19 (blXc8 base chain r m world) (blXc9 base chain r m world)
+    (blEdge9 base chain code (BlChunk0_s8 code base first) ip raw env r m world sd stack) step10;
+  let step8 := blStep s post ib1a (blXc7 base chain r m world) (blXc8 base chain r m world)
+    (blEdge8 base chain code (BlChunk0_s7 code base first) ip raw env r m world) step9;
+  let step7 := blStep s post ib1b (blXc6 base chain r m world) (blXc7 base chain r m world)
+    (blEdge7 base chain code (BlChunk0_s6 code base first) ip raw env r m world dw) step8;
+  let step6 := blStep s post ib1c (blXc5 base chain r m world) (blXc6 base chain r m world)
+    (blEdge6 base chain code (BlChunk0_s5 code base first) ip raw env r m world sd) step7;
+  let step5 := blStep s post ib1d (blXc4 base chain r m world) (blXc5 base chain r m world)
+    (blEdge5 base chain code (BlChunk0_s4 code base first) ip raw env r m world) step6;
+  let step4 := blStep s post ib1e (blXc3 base chain r m world) (blXc4 base chain r m world)
+    (blEdge4 base chain code (BlChunk0_s3 code base first) ip raw env r m world) step5;
+  let step3 := blStep s post ib1f (blXc2 base chain r m world) (blXc3 base chain r m world)
+    (blEdge3 base chain code (BlChunk0_s2 code base first) ip raw env r m world) step4;
+  let step2 := blStep s post ib20 (blXc1 base chain r m world) (blXc2 base chain r m world)
+    (blEdge2 base chain code (BlChunk0_s1 code base first) ip raw env r m world) step3;
+  let step1 := blStep s post ib21 (blXc0 base chain r m world) (blXc1 base chain r m world)
+    (blEdge1 base chain code (BlChunk0_s0 code base first) ip raw env r m world) step2;
+  step1
+
 theorem blRun (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap) (p : Nat) :
     BlInputs r m p (BlRun (blTape ip raw env) p (blSource r m p) ib22 (blAt zero r m world)) :=
   fun (sf : Lt (r four) swBase) (sd : Lt (r three) swBase) (words : forall (a : Nat), Lt (srLoad m a eight) swBase)
       (stack : BlFrame r) (outside : BlOutside r p) (dw : BlData r (swAdd (r three) ib48))
       (dh : BlData r (swAdd (r three) ib50)) (dp : BlData r (swAdd (r three) ib90))
       (dr : BlData r (swAdd (r four) ib08)) (dst : BlReturn r) =>
-    let s := blTape ip raw env;
-    let goal := blSource r m p;
-    let step34 := blStep s p goal ib00 (blXc33 r m world) (blXc34 r m world)
-      (blEdge34 ip raw env r m world) (blDone r m world p outside);
-    let step33 := blStep s p goal ib01 (blXc32 r m world) (blXc33 r m world)
-      (blEdge33 ip raw env r m world) step34;
-    let step32 := blStep s p goal ib02 (blXc31 r m world) (blXc32 r m world)
-      (blEdge32 ip raw env r m world) step33;
-    let step31 := blStep s p goal ib03 (blXc30 r m world) (blXc31 r m world)
-      (blEdge31 ip raw env r m world) step32;
-    let step30 := blStep s p goal ib04 (blXc29 r m world) (blXc30 r m world)
-      (blEdge30 ip raw env r m world stack dst) step31;
-    let step29 := blStep s p goal ib05 (blXc28 r m world) (blXc29 r m world)
-      (blEdge29 ip raw env r m world words dst) step30;
-    let step28 := blStep s p goal ib06 (blXc27 r m world) (blXc28 r m world)
-      (blEdge28 ip raw env r m world) step29;
-    let step27 := blStep s p goal ib07 (blXc26 r m world) (blXc27 r m world)
-      (blEdge27 ip raw env r m world words stack) step28;
-    let step26 := blStep s p goal ib08 (blXc25 r m world) (blXc26 r m world)
-      (blEdge26 ip raw env r m world sf stack) step27;
-    let step25 := blStep s p goal ib09 (blXc24 r m world) (blXc25 r m world)
-      (blEdge25 ip raw env r m world) step26;
-    let step24 := blStep s p goal ib0a (blXc23 r m world) (blXc24 r m world)
-      (blEdge24 ip raw env r m world dr) step25;
-    let step23 := blStep s p goal ib0b (blXc22 r m world) (blXc23 r m world)
-      (blEdge23 ip raw env r m world sf stack) step24;
-    let step22 := blStep s p goal ib0c (blXc21 r m world) (blXc22 r m world)
-      (blEdge22 ip raw env r m world) step23;
-    let step21 := blStep s p goal ib0d (blXc20 r m world) (blXc21 r m world)
-      (blEdge21 ip raw env r m world dp) step22;
-    let step20 := blStep s p goal ib0e (blXc19 r m world) (blXc20 r m world)
-      (blEdge20 ip raw env r m world sd stack) step21;
-    let step19 := blStep s p goal ib0f (blXc18 r m world) (blXc19 r m world)
-      (blEdge19 ip raw env r m world) step20;
-    let step18 := blStep s p goal ib10 (blXc17 r m world) (blXc18 r m world)
-      (blEdge18 ip raw env r m world) step19;
-    let step17 := blStep s p goal ib11 (blXc16 r m world) (blXc17 r m world)
-      (blEdge17 ip raw env r m world) step18;
-    let step16 := blStep s p goal ib12 (blXc15 r m world) (blXc16 r m world)
-      (blEdge16 ip raw env r m world ) step17;
-    let step15 := blStep s p goal ib13 (blXc14 r m world) (blXc15 r m world)
-      (blEdge15 ip raw env r m world) step16;
-    let step14 := blStep s p goal ib14 (blXc13 r m world) (blXc14 r m world)
-      (blEdge14 ip raw env r m world) step15;
-    let step13 := blStep s p goal ib15 (blXc12 r m world) (blXc13 r m world)
-      (blEdge13 ip raw env r m world words) step14;
-    let step12 := blStep s p goal ib16 (blXc11 r m world) (blXc12 r m world)
-      (blEdge12 ip raw env r m world words stack) step13;
-    let step11 := blStep s p goal ib17 (blXc10 r m world) (blXc11 r m world)
-      (blEdge11 ip raw env r m world) step12;
-    let step10 := blStep s p goal ib18 (blXc9 r m world) (blXc10 r m world)
-      (blEdge10 ip raw env r m world dh) step11;
-    let step9 := blStep s p goal ib19 (blXc8 r m world) (blXc9 r m world)
-      (blEdge9 ip raw env r m world sd stack) step10;
-    let step8 := blStep s p goal ib1a (blXc7 r m world) (blXc8 r m world)
-      (blEdge8 ip raw env r m world) step9;
-    let step7 := blStep s p goal ib1b (blXc6 r m world) (blXc7 r m world)
-      (blEdge7 ip raw env r m world dw) step8;
-    let step6 := blStep s p goal ib1c (blXc5 r m world) (blXc6 r m world)
-      (blEdge6 ip raw env r m world sd) step7;
-    let step5 := blStep s p goal ib1d (blXc4 r m world) (blXc5 r m world)
-      (blEdge5 ip raw env r m world) step6;
-    let step4 := blStep s p goal ib1e (blXc3 r m world) (blXc4 r m world)
-      (blEdge4 ip raw env r m world) step5;
-    let step3 := blStep s p goal ib1f (blXc2 r m world) (blXc3 r m world)
-      (blEdge3 ip raw env r m world) step4;
-    let step2 := blStep s p goal ib20 (blXc1 r m world) (blXc2 r m world)
-      (blEdge2 ip raw env r m world) step3;
-    let step1 := blStep s p goal ib21 (blXc0 r m world) (blXc1 r m world)
-      (blEdge1 ip raw env r m world) step2;
-    step1
+    let post := fun (c : SpConfig) => Eq BlOut (blSee p c) (blSource r m p);
+    blPrefix zero nil (siCode blLinked) blAlone ip raw env r m world sf sd words stack dw dh dp dr dst post
+      (symm SpConfig (shFinal (spRun (blTape ip raw env) one (blXc33 zero nil r m world))) (blXc34 r m world)
+        (blEdge34 ip raw env r m world) post (blDone r m world p outside))
 
 theorem blLinkedRun (b : Nat) (raw : SpEval) (env : SpEnv) (r m world : SpMap) (p : Nat) :
     BlInputs r m p (BlRun (blMachine b blImage raw env) p (blSource r m p) ib22 (blAt zero r m world)) :=

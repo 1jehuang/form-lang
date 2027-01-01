@@ -1,0 +1,306 @@
+import Lowering
+import CallLayout
+
+# SystemRam loads collect base-256 digits. A byte-valued map therefore
+# supplies word bounds at every address, including after a CALL push.
+def BlBytes (m : SpMap) : Prop := forall (a : Nat), Below (m a) n256
+
+theorem blLoadDigit (k x y : Nat) (high : Lt x (pow2 k)) (low : Below y n256) :
+    Lt (add (mul n256 x) y) (pow2 (add k eight)) :=
+  have digit : Lt y n256 := low (Lt y n256)
+    (fun (e : Nat) (q : Eq Nat n256 (add y (succ e))) =>
+      @eq_symm Nat n256 (add y (succ e)) q (Lt y) (le_add_r y e));
+  le_trans (succ (add (mul n256 x) y)) (mul n256 (succ x)) (pow2 (add k eight))
+    (add_le_add_l (succ y) n256 (mul n256 x) digit)
+    (rw_le (mul (succ x) n256) (mul (pow2 k) n256) (mul n256 (succ x)) (pow2 (add k eight))
+      (mul_comm n256 (succ x)) (eq_symm (bpPowAdd k eight))
+      (mul_le_mul_r n256 (succ x) (pow2 k) high))
+
+theorem blWords (m : SpMap) (bytes : BlBytes m) : forall (a : Nat), Lt (srLoad m a eight) swBase :=
+  let P := fun (n : Nat) => forall (a : Nat), Lt (srLoad m a n) (pow2 (mul eight n));
+  natInd P (fun (a : Nat) => le_refl one)
+    (fun (n : Nat) (ih : P n) (a : Nat) =>
+      blLoadDigit (mul eight n) (srLoad m (succ a) n) (m a) (ih (succ a)) (bytes a)) eight
+
+theorem blByteStore (m : SpMap) (bytes : BlBytes m) (a n v : Nat) : BlBytes (srStore m a n v) :=
+  let P := fun (k : Nat) => forall (d x : Nat), BlBytes (srStore m d k x);
+  natInd P (fun (d x : Nat) => bytes)
+    (fun (k : Nat) (ih : P k) (d x p : Nat) =>
+      let tail := srStore m (succ d) k (srRest x);
+      bitInd (fun (b : Bit) => Below (pick Nat b (srByte x) (tail p)) n256)
+        (srByte_bound x) (ih (succ d) (srRest x) p) (beq p d)) n a v
+
+# Caller-specific inputs, in addition to the existing BlFrame and BlReturn.
+# blXaf and blXab use only entry registers and entry RAM. The count store is
+# four bytes wide. Neither output is required to miss the other output.
+def BlNarrow (a b : Nat) : Prop := forall (i : Nat), Lt i eight -> SrOutside (add a i) b four
+def BlProtected (r : SpMap) (countSlot : Nat) : Prop := forall (Q : Prop),
+  (Eq Nat (swAdd (blBase r) eight) (r seven) -> Lt (r eight) swBase ->
+   BlData r (r seven) -> BlApart (r seven) (swAdd (r four) ib48) ->
+   BlNarrow (r seven) countSlot -> BlNarrow (blBase r) countSlot -> Q) -> Q
+
+def BlSaved (r m : SpMap) : Prop := BlProtected r (blXab r m)
+
+# After PUSH, both words survive the eight local stores (including the
+# overwrite at 0x28), the pointer store and the final narrow count store.
+theorem blSavedTail (r m : SpMap) (a : Nat)
+    (locals : forall (i : Nat), Le eight i -> Le i ib38 -> BlApart a (blSlot r i))
+    (pointer : BlApart a (blXaf r m)) (count : BlNarrow a (blXab r m)) :
+    Eq Nat (srLoad (blXm31 r m) a eight) (srLoad (blXm1 r m) a eight) :=
+  let x := srLoad (blXm1 r m) a eight;
+  let h4 := blMiss (blXm1 r m) a (blSlot r ib08) (blXf r m) x (locals ib08 decide decide) (refl Nat x);
+  let h5 := blMiss (blXm4 r m) a (blSlot r ib10) (blXdoc r m) x (locals ib10 decide decide) h4;
+  let h8 := blMiss (blXm5 r m) a (blSlot r ib18) (blXwidth r m) x (locals ib18 decide decide) h5;
+  let h11 := blMiss (blXm8 r m) a (blSlot r ib20) (blXheight r m) x (locals ib20 decide decide) h8;
+  let h15 := blMiss (blXm11 r m) a (blSlot r ib28) (blXsize r m) x (locals ib28 decide decide) h11;
+  let h19 := blMiss (blXm15 r m) a (blSlot r ib28) (blXcount r m) x (locals ib28 decide decide) h15;
+  let h22 := blMiss (blXm19 r m) a (blSlot r ib30) (blXpixels r m) x (locals ib30 decide decide) h19;
+  let h25 := blMiss (blXm22 r m) a (blSlot r ib38) (blXreply r m) x (locals ib38 decide decide) h22;
+  let h28 := blMiss (blXm25 r m) a (blXaf r m) (blXpixels r m) x pointer h25;
+  trans Nat (srLoad (blXm31 r m) a eight) (srLoad (blXm28 r m) a eight) x
+    (bdLocal (blXm31 r m) (blXm28 r m) a eight (fun (i : Nat) (h : Lt i eight) =>
+      srStore_outside (blXm28 r m) (add a i) four (blXab r m) (blXcount r m) (count i h))) h28
+
+theorem blSavedLink (r m : SpMap) (saved : BlSaved r m) :
+    Eq Nat (srLoad (blXm31 r m) ((blXr33 r m) seven) eight) (srLoad m (r seven) eight) :=
+  let P := fun (a : Nat) => Eq Nat (srLoad (blXm31 r m) a eight) (srLoad m (r seven) eight);
+  saved (P ((blXr33 r m) seven)) (fun (pop : Eq Nat (swAdd (blBase r) eight) (r seven)) (word : Lt (r eight) swBase)
+      (link : BlData r (r seven)) (pointer : BlApart (r seven) (blXaf r m))
+      (count : BlNarrow (r seven) (blXab r m)) (frame : BlNarrow (blBase r) (blXab r m)) =>
+    symm Nat (swAdd (blBase r) eight) (r seven) pop P
+     (trans Nat (srLoad (blXm31 r m) (r seven) eight) (srLoad (blXm1 r m) (r seven) eight) (srLoad m (r seven) eight)
+      (blSavedTail r m (r seven) (fun (i : Nat) (lo : Le eight i) (hi : Le i ib38) => link i hi) pointer count)
+      (blMiss m (r seven) (blBase r) (r eight) (srLoad m (r seven) eight) (link ib00 decide)
+        (refl Nat (srLoad m (r seven) eight)))))
+
+theorem blSavedRbp (r m : SpMap) (stack : BlFrame r) (dst : BlReturn r) (saved : BlSaved r m) :
+    Eq Nat ((blXr34 r m) eight) (r eight) :=
+  saved (Eq Nat (srLoad (blXm31 r m) (blBase r) eight) (r eight))
+    (fun (pop : Eq Nat (swAdd (blBase r) eight) (r seven)) (word : Lt (r eight) swBase)
+      (link : BlData r (r seven)) (pointer : BlApart (r seven) (blXaf r m))
+      (count : BlNarrow (r seven) (blXab r m)) (frame : BlNarrow (blBase r) (blXab r m)) =>
+    trans Nat (srLoad (blXm31 r m) (blBase r) eight) (srLoad (blXm1 r m) (blBase r) eight) (r eight)
+      (blSavedTail r m (blBase r) (stack ib00) (dst ib00 decide) frame)
+      (brRead m (blBase r) (r eight) word))
+
+theorem blSavedTop (r m : SpMap) (saved : BlSaved r m) : Eq Nat ((blXr33 r m) seven) (r seven) :=
+  saved (Eq Nat (swAdd (blBase r) eight) (r seven))
+    (fun (pop : Eq Nat (swAdd (blBase r) eight) (r seven)) (word : Lt (r eight) swBase)
+      (link : BlData r (r seven)) (pointer : BlApart (r seven) (blXaf r m))
+      (count : BlNarrow (r seven) (blXab r m)) (frame : BlNarrow (blBase r) (blXab r m)) => pop)
+
+theorem blSavedRsp (r m : SpMap) (saved : BlSaved r m) :
+    Eq Nat ((blXr34 r m) seven) (swAdd (r seven) eight) :=
+  congr Nat Nat (fun (a : Nat) => swAdd a eight) ((blXr33 r m) seven) (r seven) (blSavedTop r m saved)
+
+# SystemExec assigns no RBX/R12..15 keys. Every extension key beyond the
+# modeled registers and CF/ZF is untouched, regardless of the layout.
+theorem blSavedExtra (r m : SpMap) (i : Nat) :
+    Eq Nat ((blXr34 r m) (add i ib0b)) (r (add i ib0b)) := refl Nat (r (add i ib0b))
+
+# A non-empty logical stack makes RET check the actual saved IP. Expose
+# precisely the conditional used by sxOn so that rewriting its guard never
+# requires reducing an unknown address or replacing the machine's step.
+theorem blResume (pc next : Nat) (tail : NList) (r m world ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (valid : Eq Nat (srLoad m (r seven) eight) (ip next)) :
+    Eq SpConfig (blHead (cons next tail) pc r m world ip raw env blT33)
+      (blAtSite tail next (upd r seven (swAdd (r seven) eight)) m world) :=
+  let saved := srLoad m (r seven) eight;
+  let good := spresult (spstate (upd r seven (swAdd (r seven) eight)) m world) ib40 saved no no no;
+  let bad := spresult (spstate r m world) ib40 zero no yes no;
+  let start := blAtSite (cons next tail) pc r m world;
+  let end := blAtSite tail next (upd r seven (swAdd (r seven) eight)) m world;
+  let fetch := sxFetch (fun (i : Nat) => blT33);
+  let check := fun (b : Bit) =>
+    let eval := fun (c : SpConfig) (tag : MeTag) (a : NList) => pick SpResult b good bad;
+    Eq SpConfig (shFinal (spRun (spMachine fetch eval blQuiet env) one start)) end;
+  symm Bit (beq (ip next) saved) yes (beq_complete (ip next) saved (symm Nat saved (ip next) valid))
+    check (refl SpConfig end)
+
+theorem blBack (base next : Nat) (tail : NList) (code : SxCode) (sites : BlCode code base)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (r m world : SpMap)
+    (saved : BlSaved r m) (link : Eq Nat (srLoad m (r seven) eight) (ip next)) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one
+      (blXc33 base (cons next tail) r m world))) (blAtSite tail next (blXr34 r m) (blXm31 r m) world) :=
+  let pc := add base ib21;
+  let a := blXr33 r m;
+  let data := blXm31 r m;
+  let get := BlChunk2_s33 code base (BlCode_third code base sites);
+  let ok := trans Nat (srLoad data (a seven) eight) (srLoad m (r seven) eight) (ip next)
+    (blSavedLink r m saved) link;
+  blPeek (cons next tail) code pc a data world ip raw env blT33 (blAtSite tail next (blXr34 r m) data world)
+    get (blResume pc next tail a data world ip raw env ok)
+
+# The CALL writes its own return address before entering the callee. Keep
+# the data specification and all geometry relative to the caller's RAM.
+def clReg (r : SpMap) : SpMap := upd r seven (blBase r)
+def clMem (r m : SpMap) (link : Nat) : SpMap := srStore m (blBase r) eight link
+
+def ClField (r : SpMap) (a : Nat) : Prop :=
+  And (BlApart a (blBase r)) (BlData (clReg r) a)
+structure ClReady (r m : SpMap) : Prop where
+  bytes : BlBytes m;
+  frame : Lt (r four) swBase;
+  doc : Lt (r three) swBase;
+  pop : Eq Nat (swAdd (blBase r) eight) (r seven);
+  stack : BlFrame (clReg r);
+  dest : BlReturn (clReg r);
+  saved : BlSaved (clReg r) m;
+  width : ClField r (blXaw r m);
+  height : ClField r (blXah r m);
+  pixels : ClField r (blXap r m);
+  reply : ClField r (blXar r m)
+
+theorem clData (r : SpMap) (a : Nat) (field : ClField r a) : BlData (clReg r) a :=
+  @and_right (BlApart a (blBase r)) (BlData (clReg r) a) field
+
+theorem clRead (r m : SpMap) (link a : Nat) (field : ClField r a) :
+    Eq Nat (srLoad (clMem r m link) a eight) (srLoad m a eight) :=
+  blMiss m a (blBase r) link (srLoad m a eight)
+    (@and_left (BlApart a (blBase r)) (BlData (clReg r) a) field) (eq_refl (srLoad m a eight))
+
+theorem clCountAt (r m : SpMap) (link : Nat) (ready : ClReady r m) :
+    Eq Nat (blXab (clReg r) (clMem r m link)) (blXab r m) :=
+  congr Nat Nat (fun (x : Nat) => swAdd x ib1c) (blXreply r (clMem r m link)) (blXreply r m)
+    (clRead r m link (blXar r m) (ClReady_reply r m ready))
+
+theorem clSaved (r m : SpMap) (link : Nat) (ready : ClReady r m) :
+    BlSaved (clReg r) (clMem r m link) :=
+  symm Nat (blXab (clReg r) (clMem r m link)) (blXab r m) (clCountAt r m link ready)
+    (BlProtected (clReg r)) (ClReady_saved r m ready)
+
+def ClOutside (r : SpMap) (p : Nat) : Prop :=
+  And (SrOutside p (blBase r) eight) (BlOutside (clReg r) p)
+
+# Discard only the temporary CALL slot. Prove invariance of both store
+# addresses and values, then use pointwise congruence for overlapping data.
+theorem clEffect (r m : SpMap) (link p : Nat) (ready : ClReady r m) (outside : ClOutside r p) :
+    Eq Nat (blPublished (clReg r) (clMem r m link) p) (blPublished r m p) :=
+  let u := clMem r m link;
+  let slot := blXaf r m;
+  let same := srStore_outside m p eight (blBase r) link
+    (@and_left (SrOutside p (blBase r) eight) (BlOutside (clReg r) p) outside);
+  let data := fun (s : SpMap) (v : Nat) => srStore s slot eight v;
+  let ptr := clRead r m link (blXap r m) (ClReady_pixels r m ready);
+  let left := data u (blXpixels r u);
+  let right := data m (blXpixels r m);
+  let first := ptr (fun (v : Nat) => Eq Nat (left p) (data m v p))
+    (blPoint u m p slot (blXpixels r u) same eight);
+  let size := fun (w h : Nat) => swMul (swMul w h) four;
+  let record := fun (a w h : Nat) => srStore right a four (size w h) p;
+  let result := blPublished (clReg r) u p;
+  let final := blPoint left right p (blXab r u) (blXcount r u) first four;
+  let location := clCountAt r m link ready
+    (fun (a : Nat) => Eq Nat result (record a (blXwidth r u) (blXheight r u))) final;
+  let width := clRead r m link (blXaw r m) (ClReady_width r m ready)
+    (fun (w : Nat) => Eq Nat result (record (blXab r m) w (blXheight r u))) location;
+  clRead r m link (blXah r m) (ClReady_height r m ready)
+    (fun (h : Nat) => Eq Nat result (record (blXab r m) (blXwidth r m) h)) width
+
+# State exactly what a caller may rely on: its logical continuation and
+# world, the success return value, restored stack and frame, extension
+# registers, and the source result at every byte outside the temporary slots.
+def ClPost (tail : NList) (r m world : SpMap) (c : SpConfig) : Prop :=
+  forall (Q : Prop), (forall (a u : SpMap), Eq SpConfig c (blAtSite tail ib1d a u world) ->
+    Eq Nat (a zero) one -> Eq Nat (a seven) (r seven) -> Eq Nat (a eight) (r eight) ->
+    (forall (i : Nat), Eq Nat (a (add i ib0b)) (r (add i ib0b))) ->
+    (forall (p : Nat), ClOutside r p -> Eq Nat (u p) (blPublished r m p)) -> Q) -> Q
+
+theorem clPost (tail : NList) (r m world : SpMap) (link : Nat) (ready : ClReady r m) :
+    ClPost tail r m world (blAtSite tail ib1d (blXr34 (clReg r) (clMem r m link))
+      (blXm31 (clReg r) (clMem r m link)) world) :=
+  let a := clReg r;
+  let u := clMem r m link;
+  let end := blAtSite tail ib1d (blXr34 a u) (blXm31 a u) world;
+  let saved := clSaved r m link ready;
+  let top := trans Nat (blXr34 a u seven) (swAdd (blBase r) eight) (r seven)
+    (blSavedRsp a u saved) (ClReady_pop r m ready);
+  let base := blSavedRbp a u (ClReady_stack r m ready) (ClReady_dest r m ready) saved;
+  let each := fun (p : Nat) (outside : ClOutside r p) =>
+    let unobserved := @and_right (SrOutside p (blBase r) eight) (BlOutside a p) outside;
+    let step := blDone a u world p unobserved;
+    let source := trans BlOut (blSee p (blXc34 a u world)) (blSource a u p) (blOut yes no one (blPublished a u p))
+      step (blEffect a u p);
+    trans Nat (blXm31 a u p) (blPublished a u p) (blPublished r m p)
+      (congr BlOut Nat blByte (blSee p (blXc34 a u world)) (blOut yes no one (blPublished a u p)) source)
+      (clEffect r m link p ready outside);
+  fun (Q : Prop) (give : forall (v t : SpMap), Eq SpConfig end (blAtSite tail ib1d v t world) ->
+      Eq Nat (v zero) one -> Eq Nat (v seven) (r seven) -> Eq Nat (v eight) (r eight) ->
+      (forall (i : Nat), Eq Nat (v (add i ib0b)) (r (add i ib0b))) ->
+      (forall (p : Nat), ClOutside r p -> Eq Nat (t p) (blPublished r m p)) -> Q) =>
+    give (blXr34 a u) (blXm31 a u) (refl SpConfig end) (eq_refl one) top base (blSavedExtra a u) each
+
+# Start at rfRaster's internal CALL, not at a synthetic callee entry.
+theorem clEnter (code : SxCode) (site : Eq SxSite (code ib1c) clCallSite)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (tail : NList) (r m world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one
+      (blAtSite tail ib1c r m world)))
+      (blAtSite (cons ib1d tail) ib24 (clReg r) (clMem r m (ip ib1d)) world) :=
+  let enter := blAtSite (cons ib1d tail) ib24 (clReg r) (clMem r m (ip ib1d)) world;
+  blPeek tail code ib1c r m world ip raw env clCallSite enter site (refl SpConfig enter)
+
+theorem clSteps (code : SxCode) (site : Eq SxSite (code ib1c) clCallSite) (sites : BlCode code ib24)
+    (ip : SpMap) (fit : Lt (ip ib1d) swBase) (raw : SpEval) (env : SpEnv)
+    (tail : NList) (r m world : SpMap) (ready : ClReady r m) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (ClPost tail r m world) ib23 (blAtSite tail ib1c r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let chain := cons ib1d tail;
+  let link := ip ib1d;
+  let a := clReg r;
+  let u := clMem r m link;
+  let post := ClPost tail r m world;
+  let words := blWords u (blByteStore m (ClReady_bytes r m ready) (blBase r) eight link);
+  let ret := blXc33 ib24 chain a u world;
+  let end := blAtSite tail ib1d (blXr34 a u) (blXm31 a u) world;
+  let resume := blBack ib24 ib1d tail code sites ip raw env a u world (clSaved r m link ready)
+    (brRead m (blBase r) link fit);
+  let done := symm SpConfig (shFinal (spRun step one ret)) end resume post (clPost tail r m world link ready);
+  let body := blPrefix ib24 chain code sites ip raw env a u world
+    (ClReady_frame r m ready) (ClReady_doc r m ready) words (ClReady_stack r m ready)
+    (clData r (blXaw r m) (ClReady_width r m ready)) (clData r (blXah r m) (ClReady_height r m ready))
+    (clData r (blXap r m) (ClReady_pixels r m ready)) (clData r (blXar r m) (ClReady_reply r m ready))
+    (ClReady_dest r m ready) post done;
+  blStep step post ib22 (blAtSite tail ib1c r m world) (blAtSite chain ib24 a u world)
+    (clEnter code site ip raw env tail r m world) body
+
+theorem clLinkFits (b x : Nat) (fits : Lt (add b ib8c) swBase) (ip : Eq Nat x (add b ib79)) :
+    Lt x swBase :=
+  symm Nat x (add b ib79) ip (fun (n : Nat) => Lt n swBase)
+    (le_trans (add b ib7a) (add b ib8d) swBase (add_le_add_l ib7a ib8d b decide) fits)
+
+# 70 instructions in one decoded image. Execute 35 of them, arriving at
+# the instruction immediately after the CALL with the original outer stack.
+def clExit (b : Nat) (raw : SpEval) (env : SpEnv) (tail : NList) (r m world : SpMap) : SpConfig :=
+  shFinal (spRun (blMachine b (bmRead ib46 m b) raw env) ib23 (blAtSite tail ib1c r m world))
+
+theorem publishCalled (b : Nat) (raw : SpEval) (env : SpEnv) (tail : NList) (r m world : SpMap)
+    (loaded : GbAt b clText m) (fits : Lt (add b ib8c) swBase) (ready : ClReady r m) :
+    ClPost tail r m world (clExit b raw env tail r m world) :=
+  let l := clLoaded m b;
+  let ip := siIp b l;
+  clSteps (siCode l) (clLoadedCall m b loaded fits) (clLoadedSites m b loaded)
+    ip (clLinkFits b (ip ib1d) fits (clLoadedReturnIp m b loaded)) (siRaw raw) env tail r m world ready
+
+theorem clKept (tail : NList) (r m world : SpMap) (c : SpConfig) (result : ClPost tail r m world c) (p : Nat)
+    (outside : forall (i : Nat), Lt i four -> ClOutside r (add p i))
+    (pointer : WideApart Av avLit (avOp swAdd) pxLt (av (blXaf r m)) (av p))
+    (count : FDisjoint Av avLit (avOp swAdd) pxLt (av (blXab r m)) (av p)) :
+    Eq Nat (srLoad (gdRam c) p four) (srLoad m p four) :=
+  let P := fun (d : SpConfig) => Eq Nat (srLoad (gdRam d) p four) (srLoad m p four);
+  result (P c) (fun (a u : SpMap) (end : Eq SpConfig c (blAtSite tail ib1d a u world))
+      (ok : Eq Nat (a zero) one) (top : Eq Nat (a seven) (r seven)) (base : Eq Nat (a eight) (r eight))
+      (extra : forall (i : Nat), Eq Nat (a (add i ib0b)) (r (add i ib0b)))
+      (bytes : forall (q : Nat), ClOutside r q -> Eq Nat (u q) (blPublished r m q)) =>
+    symm SpConfig c (blAtSite tail ib1d a u world) end P
+      (trans Nat (pxRead p u) (pxRead p (blPublished r m)) (pxRead p m)
+        (bdLocal u (blPublished r m) p four (fun (i : Nat) (h : Lt i four) => bytes (add p i) (outside i h)))
+        (blKeep r m p pointer count)))
+
+theorem publishCalledPixel (b : Nat) (raw : SpEval) (env : SpEnv) (tail : NList) (r m world : SpMap)
+    (loaded : GbAt b clText m) (fits : Lt (add b ib8c) swBase) (ready : ClReady r m) (p : Nat)
+    (outside : forall (i : Nat), Lt i four -> ClOutside r (add p i))
+    (pointer : WideApart Av avLit (avOp swAdd) pxLt (av (blXaf r m)) (av p))
+    (count : FDisjoint Av avLit (avOp swAdd) pxLt (av (blXab r m)) (av p)) :
+    Eq Nat (srLoad (gdRam (clExit b raw env tail r m world)) p four) (srLoad m p four) :=
+  clKept tail r m world (clExit b raw env tail r m world)
+    (publishCalled b raw env tail r m world loaded fits ready) p outside pointer count
