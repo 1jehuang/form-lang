@@ -1,0 +1,88 @@
+import Machine
+import AccessRoom
+
+# Skip an assembled prefix without resolving any calls within it. The
+# suffix still uses the address map of the entire instruction image.
+def clCount : SeImage -> Nat := seRec (fun (i : SeImage) => Nat) zero
+  (fun (s : SeSite) (i : SeImage) (n : Nat) => succ n)
+def clEnd : SeImage -> Nat -> Nat := seRec (fun (i : SeImage) => Nat -> Nat)
+  (fun (b : Nat) => b)
+  (fun (s : SeSite) (i : SeImage) (f : Nat -> Nat) (b : Nat) => f (siCount b (seBytes s)))
+
+theorem clSkip (r : SeImage) (d : SpMap) (j : Nat) : forall (l : SeImage) (b : Nat),
+    Eq SxSite (siCode (seResolve d (seAppend l r) b) (add j (clCount l)))
+      (siCode (seResolve d r (clEnd l b)) j) :=
+  let P := fun (l : SeImage) => forall (b : Nat),
+    Eq SxSite (siCode (seResolve d (seAppend l r) b) (add j (clCount l)))
+      (siCode (seResolve d r (clEnd l b)) j);
+  seInd P (fun (b : Nat) => refl SxSite (siCode (seResolve d r b) j))
+    (fun (s : SeSite) (l : SeImage) (ih : P l) (b : Nat) => ih (siCount b (seBytes s)))
+
+# The byte after each prefix comes from the machine's actual byte map.
+theorem clWidth : forall (l : SeImage) (b : Nat),
+    Eq Nat (clEnd l b) (add b (siLength (seText l))) :=
+  let P := fun (l : SeImage) => forall (b : Nat), Eq Nat (clEnd l b) (add b (siLength (seText l)));
+  seInd P (fun (b : Nat) => refl Nat b)
+    (fun (s : SeSite) (l : SeImage) (ih : P l) (b : Nat) =>
+      let p := siCount b (seBytes s);
+      trans Nat (clEnd l p) (add p (siLength (seText l))) (add b (siLength (seText (sePush s l))))
+        (ih p) (siCountLaw b (seText l) (seBytes s)))
+
+# seLookup selects the first matching site. At a prefix boundary, positive
+# widths exclude coincident starts in that prefix, independently of base.
+def clLive : SeImage -> Bit := seRec (fun (l : SeImage) => Bit) yes
+  (fun (s : SeSite) (l : SeImage) (v : Bit) => andB (leb one (siLength (seBytes s))) v)
+
+theorem clHit (miss : Nat) : forall (b : Nat), Eq Nat (seMatchIp miss b b) zero :=
+  natInd (fun (b : Nat) => Eq Nat (seMatchIp miss b b) zero) (refl Nat zero)
+    (fun (b : Nat) (ih : Eq Nat (seMatchIp miss b b) zero) => ih)
+
+theorem clMiss (miss : Nat) : forall (b p : Nat), Lt b p -> Eq Nat (seMatchIp miss b p) miss :=
+  let P := fun (b p : Nat) => Lt b p -> Eq Nat (seMatchIp miss b p) miss;
+  natInd (fun (b : Nat) => forall (p : Nat), P b p)
+    (fun (p : Nat) => nat_cases p (P zero)
+      (fun (h : Lt zero zero) => holds_no h (Eq Nat zero miss))
+      (fun (q : Nat) (h : Lt zero (succ q)) => refl Nat miss))
+    (fun (b : Nat) (ih : forall (p : Nat), P b p) (p : Nat) => nat_cases p (P (succ b))
+      (fun (h : Lt (succ b) zero) => refl Nat miss) ih)
+
+theorem clAtStart : forall (l : SeImage) (b : Nat), Eq Nat (seLookup b l b) zero :=
+  let P := fun (l : SeImage) => forall (b : Nat), Eq Nat (seLookup b l b) zero;
+  seInd P (fun (b : Nat) => refl Nat zero)
+    (fun (s : SeSite) (l : SeImage) (ih : P l) (b : Nat) =>
+      clHit (succ (seLookup (siCount b (seBytes s)) l b)) b)
+
+theorem clCountGe (b : Nat) : forall (a : NList), Le b (siCount b a) :=
+  siListInd (fun (a : NList) => Le b (siCount b a)) (le_refl b)
+    (fun (x : Nat) (l : NList) (ih : Le b (siCount b l)) => le_step b (siCount b l) ih)
+
+theorem clCountGt (b : Nat) : forall (a : NList), Lt zero (siLength a) -> Lt b (siCount b a) :=
+  let P := fun (a : NList) => Lt zero (siLength a) -> Lt b (siCount b a);
+  siListInd P (fun (h : Lt zero zero) => holds_no h (Lt b b))
+    (fun (x : Nat) (l : NList) (ih : P l) (h : Lt zero (succ (siLength l))) => clCountGe b l)
+
+theorem clLocate (r : SeImage) : forall (l : SeImage) (b : Nat), Holds (clLive l) ->
+    Eq Nat (seLookup b (seAppend l r) (clEnd l b)) (clCount l) :=
+  let P := fun (l : SeImage) => forall (b : Nat), Holds (clLive l) ->
+    Eq Nat (seLookup b (seAppend l r) (clEnd l b)) (clCount l);
+  seInd P (fun (b : Nat) (h : Holds yes) => clAtStart r b)
+    (fun (s : SeSite) (l : SeImage) (ih : P l) (b : Nat) (h : Holds (clLive (sePush s l))) =>
+      let a := seBytes s;
+      let ok := leb one (siLength a);
+      let p := siCount b a;
+      let q := clEnd l p;
+      let rest := seLookup p (seAppend l r) q;
+      let after := symm Nat q (add p (siLength (seText l))) (clWidth l p) (Le p)
+        (le_add_r p (siLength (seText l)));
+      trans Nat (seMatchIp (succ rest) b q) (succ rest) (succ (clCount l))
+        (clMiss (succ rest) b q (le_trans (succ b) p q (clCountGt b a (land_l ok (clLive l) h)) after))
+        (congr Nat Nat succ rest (clCount l) (ih p (land_r ok (clLive l) h))))
+
+def rsDrop : SeImage -> SeImage := seRec (fun (l : SeImage) => SeImage) seEnd
+  (fun (s : SeSite) (l rest : SeImage) => l)
+def rsTake : LrOps -> Nat -> LrOps := lrOpsRec (fun (p : LrOps) => Nat -> LrOps)
+  (fun (n : Nat) => lrNil)
+  (fun (o : SoOp) (p : LrOps) (tail : Nat -> LrOps) => natRec (fun (i : Nat) => LrOps) lrNil
+    (fun (i : Nat) (prev : LrOps) => lrNext o (tail i)))
+  (fun (t : MeTag) (p : LrOps) (tail : Nat -> LrOps) => natRec (fun (i : Nat) => LrOps) lrNil
+    (fun (i : Nat) (prev : LrOps) => lrRaw t (tail i)))

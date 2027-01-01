@@ -1,0 +1,84 @@
+import Machine
+import AccessRoom
+import AccessByteSpan
+
+# The same step, byte frame and history combinators are used by the
+# publication and fill proofs. None depend on the chosen procedure.
+def blAtSite (chain : NList) (pc : Nat) (r m w : SpMap) : SpConfig := spconfig pc chain (spstate r m w) no no
+
+def blPermit : SxPermit := fun (c : SpConfig) (write : Bit) (a n : Nat) => yes
+def blQuiet (c : SpConfig) : Bit := no
+def blMachine (b : Nat) (i : SeImage) (raw : SpEval) (env : SpEnv) : SpStep :=
+  siMachine b (seLink b i) blPermit raw blQuiet env
+
+theorem blFinal (z : SpHistory) : forall (h : SpHistory), Eq SpConfig (shFinal z) (shFinal (shSplice h z)) :=
+  sdHistInd (fun (h : SpHistory) => Eq SpConfig (shFinal z) (shFinal (shSplice h z)))
+    (fun (c : SpConfig) => eq_refl (shFinal z))
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory)
+      (ih : Eq SpConfig (shFinal z) (shFinal (shSplice h z))) => ih)
+
+# Sequence real steps with an arbitrary postcondition. The caller case
+# observes the resumed configuration, not a false segment termination.
+def BlAfter (s : SpStep) (post : SpConfig -> Prop) (n : Nat) (c : SpConfig) : Prop :=
+  post (shFinal (spRun s n c))
+
+theorem blStep (s : SpStep) (post : SpConfig -> Prop) (n : Nat) (c d : SpConfig)
+    (edge : Eq SpConfig (shFinal (spRun s one c)) d) (tail : BlAfter s post n d) :
+    BlAfter s post (succ n) c :=
+  let h := spRun s one c;
+  let z := spRun s n (shFinal h);
+  shSplit s n one c (fun (run : SpHistory) => post (shFinal run))
+    (blFinal z h post (symm SpConfig (shFinal h) d edge (BlAfter s post n) tail))
+
+def BlApart (a b : Nat) : Prop := forall (i : Nat), Lt i eight -> SrOutside (add a i) b eight
+
+theorem blMiss (m : SpMap) (a b x y : Nat) (disjoint : BlApart a b)
+    (prior : Eq Nat (srLoad m a eight) y) : Eq Nat (srLoad (srStore m b eight x) a eight) y :=
+  trans Nat (srLoad (srStore m b eight x) a eight) (srLoad m a eight) y
+    (bdLocal (srStore m b eight x) m a eight
+      (fun (i : Nat) (h : Lt i eight) => srStore_outside m (add a i) eight b x (disjoint i h))) prior
+
+theorem blPoint (m l : SpMap) (p a x : Nat) (h : Eq Nat (m p) (l p)) : forall (n : Nat),
+    Eq Nat (srStore m a n x p) (srStore l a n x p) :=
+  let Q := fun (n : Nat) => forall (d y : Nat), Eq Nat (srStore m d n y p) (srStore l d n y p);
+  fun (n : Nat) => natInd Q (fun (d y : Nat) => h)
+    (fun (k : Nat) (ih : Q k) (d y : Nat) =>
+      congr Nat Nat (pick Nat (beq p d) (srByte y)) (srStore m (succ d) k (srRest y) p)
+        (srStore l (succ d) k (srRest y) p) (ih (succ d) (srRest y))) n a x
+
+# Specialize the binary clipping argument in FloorFits without requiring
+# any kernel-image contracts or assumptions about arithmetic handlers.
+theorem blSmall (x : Nat) (h : Below x swBase) : Lt x swBase :=
+  h (Lt x swBase) (fun (e : Nat) (q : Eq Nat swBase (add x (succ e))) =>
+    @eq_subst Nat (add (succ x) e) swBase (Le (succ x))
+      (@eq_trans Nat (add (succ x) e) (add x (succ e)) swBase (succ_add e x) (@eq_symm Nat swBase (add x (succ e)) q))
+      (le_add_r (succ x) e))
+theorem blClip (x : N) (b : Bit) : (Holds b -> LenOk swWidth x) ->
+    Lt (val (pick (N -> N) b (fun (v : N) => v) (lowK swWidth) x)) swBase :=
+  bitInd (fun (t : Bit) => (Holds t -> LenOk swWidth x) ->
+    Lt (val (pick (N -> N) t (fun (v : N) => v) (lowK swWidth) x)) swBase)
+    (fun (h : Holds yes -> LenOk swWidth x) => blSmall (val x) (len_below swWidth x (h (eq_refl yes))))
+    (fun (h : Holds no -> LenOk swWidth x) => blSmall (val (lowK swWidth x)) (lowK_below swWidth x)) b
+
+# One physical site in the system interpreter. Keep the code lookup proof
+# separate from the register/memory proof to avoid unfolding the linker
+# and instruction decoder in every continuation. No oracle for transitions.
+
+def blHead (chain : NList) (pc : Nat) (r m w ip : SpMap) (raw : SpEval) (env : SpEnv) (site : SxSite) : SpConfig :=
+  shFinal (spRun (sxMachine (fun (i : Nat) => site) ip blPermit raw blQuiet env) one (blAtSite chain pc r m w))
+theorem blPeek (chain : NList) (code : SxCode) (pc : Nat) (r m w ip : SpMap) (raw : SpEval) (env : SpEnv) (site : SxSite) (d : SpConfig)
+    (get : Eq SxSite (code pc) site) (step : Eq SpConfig (blHead chain pc r m w ip raw env site) d) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one (blAtSite chain pc r m w))) d :=
+  symm SxSite (code pc) site get (fun (u : SxSite) => Eq SpConfig (blHead chain pc r m w ip raw env u) d) step
+
+def BlNarrow (a b : Nat) : Prop := forall (i : Nat), Lt i eight -> SrOutside (add a i) b four
+
+# Compose complete finite histories, not just conclusions about separate
+# configurations. Both runs use the same decoded instruction map.
+theorem rtJoin (s : SpStep) (n k : Nat) (c : SpConfig) (P Q : SpConfig -> Prop)
+    (first : BlAfter s P n c) (next : forall (d : SpConfig), P d -> BlAfter s Q k d) :
+    BlAfter s Q (add k n) c :=
+  let h := spRun s n c;
+  let z := spRun s k (shFinal h);
+  shSplit s k n c (fun (v : SpHistory) => Q (shFinal v))
+    (blFinal z h Q (next (shFinal h) first))

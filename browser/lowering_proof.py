@@ -1,4 +1,4 @@
-"""Replay rfPublish and the successful rfRaster tail on the private RX bytes.
+"""Replay rfPublish and the rfRaster paths on the private RX bytes.
 
 The ordinary whole-component architecture and machine checks remain required.
 This extra Form root reflects the *verbatim* procedure against its original
@@ -6,7 +6,7 @@ flow, not a regenerated plan. Form checks the proposed linked sites against
 machine_proof's encoding, and their spRun endpoint against ArchBody_rfPublish
 and the renderer's shared published memory transition.
 The source slice, ELF placement and quotation are trusted adapters. Both
-the isolated entry and rfRaster's tail use immutable instruction fetch,
+the isolated entry and rfRaster's segments use immutable instruction fetch,
 no interrupts and permitted accesses, not a loader or physical CPU theorem.
 """
 from hashlib import sha256
@@ -22,10 +22,11 @@ require = machine.require
 # closure itself, not from a second copy of the ABI or memory transition.
 SHARED = ('Types', 'FrameTypes', 'RenderModel', 'SurfaceModel', 'PixelMemory', 'PublishSpec')
 RAM = ('PixelRam', 'ByteRam')
-PROOFS = ('Lowering', *RAM, 'BlCode', 'CallLayout', 'PublishCaller',
+PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout', 'PublishCaller',
           'RasterSites', 'RasterPrepare', 'RasterEpilogue', 'RasterSaved', 'RasterTail',
+          'RasterEntry', 'RasterGuard', 'RasterFailure', 'RasterArguments', 'RasterSuccess',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = 'c1df4a81907e2dba9a56246ca006a5b6fc689265cf9545ae898e63d79780cdac'
+PIN = '42d2d66c7243d7aed1a100d634cc415e6daf83b30f51d190eb2254f2ecc3c467'
 
 
 def _libraries(source):
@@ -110,7 +111,7 @@ def check(work, source, pin, procs):
     _layout(work, candidates[0])
     _, paired = _pair(work, procs)
     root = work / 'Publish.form'
-    root.write_bytes(b'import Types\nimport FrameTypes\nimport RasterTail\nsystem implements LowerProfile\n' + bodies[0])
+    root.write_bytes(b'import Types\nimport FrameTypes\nimport RasterSuccess\nsystem implements LowerProfile\n' + bodies[0])
     # Only the derived replay root gets a fresh closure hash. Its contract is
     # copied byte-for-byte from the reviewed profile, never from the code.
     local = b'architecture 2\nmodule Publish ' + proof_sources.closure(work, 'Publish') + b'\n' + flows[0]
@@ -132,5 +133,10 @@ def check(work, source, pin, procs):
                  'clEffect', 'clPost', 'clEnter', 'clSteps', 'publishCalled', 'publishCalledPixel',
                  'rsLoaded26', 'rsLoaded27', 'rsLoaded29', 'rsLoaded30', 'rsLoaded31', 'rsLoaded32',
                  'rsPrepare', 'rsSafeLoad', 'reSteps', 'reResume', 'rtJoin', 'rtBytes', 'rtFinish',
-                 'rtReturn', 'rtSuffix', 'rasterTail', 'rtEffect', 'rtDeliver', 'rasterDelivered'):
+                 'rtReturn', 'rtSuffix', 'rasterTail', 'rtEffect', 'rtDeliver', 'rasterDelivered',
+                 'rpEntry', 'rpSaved', 'rpFrame', 'rpDoc', 'rpRdi', 'rpRbp', 'rpRsp', 'rpBytes', 'rpEffect',
+                 'rgEncoding', 'rgTarget', 'rgLoaded11', 'rgBranch', 'rgZero', 'rgOne', 'rzResume', 'rzSteps',
+                 'rzRax', 'rzRsp', 'rzRbp', 'rzExtra', 'rzOutside', 'raLoadedSites', 'raArguments',
+                 'rxDoc', 'rxAnchor', 'rxExtent', 'rxMatch', 'rxRsp', 'rxRbp', 'rxOutside', 'rxBytes',
+                 'rasterSuccess'):
         require(lines.count(f'checked {name} by term') == 1, f'missing or repeated lowering claim: {name}')

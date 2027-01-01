@@ -65,30 +65,49 @@ class LoweringProofTest(unittest.TestCase):
                                 'srLoad (gdRam final) p four', 'srLoad (gdRam final) (succ p) four')
 
     def test_saved_slot_range(self):
-        self.check_changed_term('PublishCaller', 'blSavedTail',
+        self.check_changed_term('LoadedSteps', 'blSavedTail',
                                 'SrOutside (add a i) b four', 'SrOutside (add a i) b three')
 
     def test_resume_pc(self):
         self.check_changed_term('PublishCaller', 'blResume',
                                 '(blAtSite tail next (upd r seven', '(blAtSite tail (succ next) (upd r seven')
 
-    def test_raster_loaded_slots(self):
-        # Keep the assembly operands and RX bytes in agreement. The
-        # resulting valid MOVs must fail placement in the semantic proof.
-        i = next(i for i, p in enumerate(self.procs) if p.name == 'rfRaster')
+    def changed_operand(self, name, j, old, new):
+        # All selected instructions end in a displacement or immediate.
+        # Change both the assembly witness and the corresponding RX bytes.
+        i = next(i for i, p in enumerate(self.procs) if p.name == name)
         caller = self.procs[i]
-        for j, old, new in ((26, 0xf8, 0xe8), (27, 0xf0, 0xd8), (30, 0xe8, 0xd8)):
+        code, data = caller.code.copy(), bytearray(caller.data)
+        end = sum(s.size for s in code[:j + 1])
+        width = len(code[j].digits)
+        before = old.to_bytes(width, 'little')
+        after = new.to_bytes(width, 'little')
+        self.assertEqual((code[j].digits, data[end-width:end]), (before, before))
+        code[j] = replace(code[j], digits=after)
+        data[end-width:end] = after
+        wrong = self.procs.copy()
+        wrong[i] = replace(caller, code=code, data=bytes(data))
+        return wrong
+
+    def test_raster_loaded_slots(self):
+        for j, old, new, goal in (
+                (5, 0xf0, 0xf8, 'rpLoaded5'), (11, 0x56, 0x55, 'rgEncoding'),
+                (13, 0x98, 0xa0, 'raLayout'), (17, 0xd8, 0xe0, 'raLayout'),
+                (26, 0xf8, 0xe8, 'rsLoaded26'), (27, 0xf0, 0xd8, 'rsLoaded27'),
+                (30, 0xe8, 0xd8, 'rsLoaded30'), (33, 0, 1, 'rzLoaded33')):
             with self.subTest(site=j):
-                code, data = caller.code.copy(), bytearray(caller.data)
-                off = sum(s.size for s in code[:j + 1]) - 1
-                self.assertEqual((code[j].digits, data[off]), (bytes([old]), old))
-                code[j] = replace(code[j], digits=bytes([new]))
-                data[off] = new
-                wrong = self.procs.copy()
-                wrong[i] = replace(caller, code=code, data=bytes(data))
+                wrong = self.changed_operand('rfRaster', j, old, new)
                 machine.verify(lowering_proof._pair(self.proofs, wrong))
-                with self.assertRaisesRegex(ValueError, f'declaration rsLoaded{j} failed type checking'):
+                with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
                     lowering_proof.check(self.proofs, self.source, self.pin, wrong)
+
+    def test_raster_guard(self):
+        self.check_changed_term('RasterGuard', 'rgBranch',
+                                'pick Nat (beq v zero) ib21 ib0c', 'pick Nat (beq v one) ib21 ib0c')
+
+    def test_raster_failed_continuation(self):
+        self.check_changed_term('RasterFailure', 'rzBack',
+                                '(blAtSite tail next (upd r seven', '(blAtSite tail (succ next) (upd r seven')
 
     def test_raster_saved_frame(self):
         # Four bytes of separation cannot protect a saved word against

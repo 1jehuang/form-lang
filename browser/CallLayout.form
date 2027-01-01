@@ -1,6 +1,6 @@
 import JobCallPair
 import BlCode
-import AccessRoom
+import LoadedPrefix
 
 # This is a single 70-site frame-aware decode of the two adjacent bodies,
 # not two decodes joined after address resolution. Both RX lists come from
@@ -33,23 +33,6 @@ theorem clPack (code : SxCode) (pc : Nat)
       (at ib12) (at ib13) (at ib14) (at ib15) (at ib16) (at ib17))
     (BlChunk2_mk code pc (at ib18) (at ib19) (at ib1a) (at ib1b) (at ib1c) (at ib1d)
       (at ib1e) (at ib1f) (at ib20) (at ib21))
-
-# Compute the length of the caller structurally, without resolving the
-# unrelated calls (brPaint and rfOverlay) or their out-of-slice targets.
-def clCount : SeImage -> Nat := seRec (fun (i : SeImage) => Nat) zero
-  (fun (s : SeSite) (i : SeImage) (n : Nat) => succ n)
-def clEnd : SeImage -> Nat -> Nat := seRec (fun (i : SeImage) => Nat -> Nat)
-  (fun (b : Nat) => b)
-  (fun (s : SeSite) (i : SeImage) (f : Nat -> Nat) (b : Nat) => f (siCount b (seBytes s)))
-
-theorem clSkip (r : SeImage) (d : SpMap) (j : Nat) : forall (l : SeImage) (b : Nat),
-    Eq SxSite (siCode (seResolve d (seAppend l r) b) (add j (clCount l)))
-      (siCode (seResolve d r (clEnd l b)) j) :=
-  let P := fun (l : SeImage) => forall (b : Nat),
-    Eq SxSite (siCode (seResolve d (seAppend l r) b) (add j (clCount l)))
-      (siCode (seResolve d r (clEnd l b)) j);
-  seInd P (fun (b : Nat) => refl SxSite (siCode (seResolve d r b) j))
-    (fun (s : SeSite) (l : SeImage) (ih : P l) (b : Nat) => ih (siCount b (seBytes s)))
 
 theorem clLaid (b : Nat) (d : SpMap) : Eq SiImage (seResolve d blImage b) blLinked := refl SiImage blLinked
 
@@ -95,16 +78,6 @@ theorem clFrontCount : Eq Nat (clCount clFront) ib1c := refl Nat ib1c
 theorem clFrontLength : Eq Nat (siLength (seText clFront)) ib74 := refl Nat ib74
 theorem clRasterLength : Eq Nat (siLength (seText clRaster)) ib8c :=
   congr NList Nat siLength (seText clRaster) cl_text_rfRaster_0 cl_bytes_rfRaster_0
-
-# The byte after each prefix comes from the machine's actual byte map.
-theorem clWidth : forall (l : SeImage) (b : Nat),
-    Eq Nat (clEnd l b) (add b (siLength (seText l))) :=
-  let P := fun (l : SeImage) => forall (b : Nat), Eq Nat (clEnd l b) (add b (siLength (seText l)));
-  seInd P (fun (b : Nat) => refl Nat b)
-    (fun (s : SeSite) (l : SeImage) (ih : P l) (b : Nat) =>
-      let p := siCount b (seBytes s);
-      trans Nat (clEnd l p) (add p (siLength (seText l))) (add b (siLength (seText (sePush s l))))
-        (ih p) (siCountLaw b (seText l) (seBytes s)))
 
 theorem clFrontEnd (b : Nat) : Eq Nat (clEnd clFront b) (add b ib74) :=
   clFrontLength (fun (n : Nat) => Eq Nat (clEnd clFront b) (add b n)) (clWidth clFront b)
@@ -202,57 +175,7 @@ theorem clReturnSite (b : Nat) : Eq SxSite (siCode (seLink b clImage) ib1d) clSa
   trans SxSite (siCode (seLink b clImage) ib1d) (siCode (seResolve d (clTwo clTail) p) one) clSaveSite
     (clPairCode b d one ib1d (refl Nat ib1d)) (clSecondCode clTail p d)
 
-# seLookup selects the first matching site. At a prefix boundary, positive
-# widths exclude coincident starts in that prefix, independently of base.
-def clLive : SeImage -> Bit := seRec (fun (l : SeImage) => Bit) yes
-  (fun (s : SeSite) (l : SeImage) (v : Bit) => andB (leb one (siLength (seBytes s))) v)
-
 theorem clRasterLive : Holds (clLive clRaster) := decide
-
-theorem clHit (miss : Nat) : forall (b : Nat), Eq Nat (seMatchIp miss b b) zero :=
-  natInd (fun (b : Nat) => Eq Nat (seMatchIp miss b b) zero) (refl Nat zero)
-    (fun (b : Nat) (ih : Eq Nat (seMatchIp miss b b) zero) => ih)
-
-theorem clMiss (miss : Nat) : forall (b p : Nat), Lt b p -> Eq Nat (seMatchIp miss b p) miss :=
-  let P := fun (b p : Nat) => Lt b p -> Eq Nat (seMatchIp miss b p) miss;
-  natInd (fun (b : Nat) => forall (p : Nat), P b p)
-    (fun (p : Nat) => nat_cases p (P zero)
-      (fun (h : Lt zero zero) => holds_no h (Eq Nat zero miss))
-      (fun (q : Nat) (h : Lt zero (succ q)) => refl Nat miss))
-    (fun (b : Nat) (ih : forall (p : Nat), P b p) (p : Nat) => nat_cases p (P (succ b))
-      (fun (h : Lt (succ b) zero) => refl Nat miss) ih)
-
-theorem clAtStart : forall (l : SeImage) (b : Nat), Eq Nat (seLookup b l b) zero :=
-  let P := fun (l : SeImage) => forall (b : Nat), Eq Nat (seLookup b l b) zero;
-  seInd P (fun (b : Nat) => refl Nat zero)
-    (fun (s : SeSite) (l : SeImage) (ih : P l) (b : Nat) =>
-      clHit (succ (seLookup (siCount b (seBytes s)) l b)) b)
-
-theorem clCountGe (b : Nat) : forall (a : NList), Le b (siCount b a) :=
-  siListInd (fun (a : NList) => Le b (siCount b a)) (le_refl b)
-    (fun (x : Nat) (l : NList) (ih : Le b (siCount b l)) => le_step b (siCount b l) ih)
-
-theorem clCountGt (b : Nat) : forall (a : NList), Lt zero (siLength a) -> Lt b (siCount b a) :=
-  let P := fun (a : NList) => Lt zero (siLength a) -> Lt b (siCount b a);
-  siListInd P (fun (h : Lt zero zero) => holds_no h (Lt b b))
-    (fun (x : Nat) (l : NList) (ih : P l) (h : Lt zero (succ (siLength l))) => clCountGe b l)
-
-theorem clLocate (r : SeImage) : forall (l : SeImage) (b : Nat), Holds (clLive l) ->
-    Eq Nat (seLookup b (seAppend l r) (clEnd l b)) (clCount l) :=
-  let P := fun (l : SeImage) => forall (b : Nat), Holds (clLive l) ->
-    Eq Nat (seLookup b (seAppend l r) (clEnd l b)) (clCount l);
-  seInd P (fun (b : Nat) (h : Holds yes) => clAtStart r b)
-    (fun (s : SeSite) (l : SeImage) (ih : P l) (b : Nat) (h : Holds (clLive (sePush s l))) =>
-      let a := seBytes s;
-      let ok := leb one (siLength a);
-      let p := siCount b a;
-      let q := clEnd l p;
-      let rest := seLookup p (seAppend l r) q;
-      let after := symm Nat q (add p (siLength (seText l))) (clWidth l p) (Le p)
-        (le_add_r p (siLength (seText l)));
-      trans Nat (seMatchIp (succ rest) b q) (succ rest) (succ (clCount l))
-        (clMiss (succ rest) b q (le_trans (succ b) p q (clCountGt b a (land_l ok (clLive l) h)) after))
-        (congr Nat Nat succ rest (clCount l) (ih p (land_r ok (clLive l) h))))
 
 theorem clLookup (b : Nat) : Eq Nat (seLookup b clImage (add b ib8c)) ib24 :=
   let r := bmImage cl_pp1_0 cl_dd1_0;

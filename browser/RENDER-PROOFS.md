@@ -289,6 +289,32 @@ agrees with `published` on the **pre-CALL** memory. A disjoint pixel is
 unchanged across all 35 steps. The register model does not assign hardware
 identities to extension keys.
 
+### Entry and the two post-paint paths
+
+The build also requires these segments of the **same** loaded pair:
+
+| Start | Steps | Checked endpoint |
+| --- | ---: | --- |
+| Site 0, document pointer in RSI | 6 | `rpEntry` reaches the `brPaint` CALL at site 6 with the document in RDI. |
+| Site 7, RAX = 0 | 8 | `rzSteps` terminates or `rzResume` resumes the physical caller, returning zero. |
+| Site 7, RAX = 1 | 18 | `rasterSuccess` reaches the `rfOverlay` CALL at site 25 with four arguments. |
+
+The first segment establishes both argument homes and the saved RBP under
+word bounds and stack separation. The guard spills and reloads the result,
+compares it with zero and resolves the actual JE to site 33. The zero path
+protects the saved frame and, for a nonempty continuation, the matching
+saved link from that spill. The success path derives the document, anchor,
+extent and match from the homes and fields in **site-7 RAM**, before any
+spills. `RxReady` requires byte-valued RAM and separation from interfering
+stack writes. The proofs give byte frames for each segment.
+
+These are not a continuous execution from entry. The loaded execution of
+`brPaint` between sites 6 and 7 and `rfOverlay` between 25 and 26 is still
+open. In particular, the post-paint RAX and RAM are inputs here, not
+inferred from the source proof. Tests change an argument home, the jump,
+a field offset, a spill and the failure immediate in both assembly and RX.
+They also invert the guard or change the failed continuation in the proof.
+
 ### From the argument homes through the caller's RET
 
 `rasterTail` checks one 41-step `spRun` from site 26 of the same loaded
@@ -320,7 +346,7 @@ assembly and RX. These are valid encodings but fail the site proofs. Other
 controls shorten the pointer separation to four bytes, change the return
 ordinal, or try to deliver the entry RAM rather than the final RAM.
 
-Both entry proofs fetch from the initial text image, permit the accesses
+All these runs fetch from the initial text image, permit the accesses
 and exclude interrupts. Source slicing and quotation are trusted. Neither
 the real loader or CPU, the C adapter, general procedure lowering nor file
 integrity after checking is established here.

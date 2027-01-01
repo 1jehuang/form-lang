@@ -1,0 +1,194 @@
+import RasterPrepare
+
+# The MOVs use the same frame slot as the save/reload at sites 29 and 30.
+def rgT7 : SxSite := clSaveSite
+def rgT8 : SxSite := rsT30
+def rgT9 : SxSite := sxOrd so_c zero ib30 (ic48 (icc7 (icc1 (ic00 (ic00 (ic00 (ic00 nil)))))))
+def rgT10 : SxSite := sxOrd so_D zero ib30 (ic48 (ic39 (icc8 nil)))
+def rgJump (target : Nat) : SxSite := sxOrd so_I target ib30 (ic74 (ic56 nil))
+def rgT11 : SxSite := rgJump ib21
+
+# Check the JE by itself before comparing whole images. A coherent but
+# incorrect short displacement fails this two-byte equality directly.
+theorem rgEncoding : Eq NList (seText (rsDrop (bmImage (rsTake cl_pp0_10 two) cl_dd0_10)))
+    (ic74 (ic56 nil)) := refl NList (ic74 (ic56 nil))
+
+# Cut at the MOV after brPaint. Doing this before resolution avoids
+# evaluating the out-of-slice CALL target on the way to the guard.
+def rgBefore : SeImage := bmImage (rsTake cl_pp0_0 ib07) cl_dd0_0
+def rgFive (l : SeImage) : SeImage :=
+  sePush (bmSite so_m (lcByte cl_bk0 ibe8))
+    (sePush (bmSite so_k (lcByte cl_bk0 ibe8))
+      (sePush (bmSite so_c (lcWord cl_bk0 ib00 ib00 ib00 ib00))
+        (sePush (bmSite so_D (lcBare cl_bk0)) (sePush (bmSite so_I (lcByte cl_bk0 ib56)) l))))
+def rgRest : SeImage := rsDrop (rsDrop (seAppend (bmImage cl_pp0_10 cl_dd0_10) (bmImage cl_pp1_0 cl_dd1_0)))
+def rgBlock : SeImage := rgFive rgRest
+theorem rgGuardView : Eq SeImage clImage (seAppend rgBefore rgBlock) := refl SeImage clImage
+theorem rgBeforeCount : Eq Nat (clCount rgBefore) ib07 := refl Nat ib07
+theorem rgBeforeLength : Eq Nat (siLength (seText rgBefore)) ib19 := refl Nat ib19
+
+theorem rgShift (b : Nat) (d : SpMap) (j : Nat) :
+    Eq SxSite (siCode (seResolve d clImage b) (add j ib07))
+      (siCode (seResolve d rgBlock (add b ib19)) j) :=
+  let q := seAppend rgBefore rgBlock;
+  let next := fun (p : Nat) => siCode (seResolve d rgBlock p) j;
+  let code := fun (l : SeImage) (n : Nat) => siCode (seResolve d l b) (add j n);
+  let pos := rgBeforeLength (fun (n : Nat) => Eq Nat (clEnd rgBefore b) (add b n)) (clWidth rgBefore b);
+  symm SeImage clImage q rgGuardView (fun (l : SeImage) => Eq SxSite (code l ib07) (next (add b ib19)))
+    (rgBeforeCount (fun (n : Nat) => Eq SxSite (code q n) (next (add b ib19)))
+      (pos (fun (p : Nat) => Eq SxSite (code q (clCount rgBefore)) (next p)) (clSkip rgBlock d j rgBefore b)))
+
+theorem rgLoaded (m : SpMap) (b : Nat) (h : GbAt b clText m) (j : Nat) (s : SxSite)
+    (at : forall (l : SeImage) (p : Nat) (d : SpMap), Eq SxSite (siCode (seResolve d (rgFive l) p) j) s) :
+    Eq SxSite (siCode (clLoaded m b) (add j ib07)) s :=
+  let d := seLookup b clImage;
+  let p := add b ib19;
+  clFromRam m b h (fun (l : SiImage) => Eq SxSite (siCode l (add j ib07)) s)
+    (trans SxSite (siCode (seLink b clImage) (add j ib07)) (siCode (seResolve d rgBlock p) j) s
+      (rgShift b d j) (at rgRest p d))
+
+theorem rgLoaded7 (m : SpMap) (b : Nat) (h : GbAt b clText m) :
+    Eq SxSite (siCode (clLoaded m b) ib07) rgT7 :=
+  rgLoaded m b h ib00 rgT7 (fun (l : SeImage) (p : Nat) (d : SpMap) => refl SxSite rgT7)
+theorem rgLoaded8 (m : SpMap) (b : Nat) (h : GbAt b clText m) :
+    Eq SxSite (siCode (clLoaded m b) ib08) rgT8 :=
+  rgLoaded m b h ib01 rgT8 (fun (l : SeImage) (p : Nat) (d : SpMap) => refl SxSite rgT8)
+theorem rgLoaded9 (m : SpMap) (b : Nat) (h : GbAt b clText m) :
+    Eq SxSite (siCode (clLoaded m b) ib09) rgT9 :=
+  rgLoaded m b h ib02 rgT9 (fun (l : SeImage) (p : Nat) (d : SpMap) => refl SxSite rgT9)
+theorem rgLoaded10 (m : SpMap) (b : Nat) (h : GbAt b clText m) :
+    Eq SxSite (siCode (clLoaded m b) ib0a) rgT10 :=
+  rgLoaded m b h ib03 rgT10 (fun (l : SeImage) (p : Nat) (d : SpMap) => refl SxSite rgT10)
+
+# This equality checks both the short JE bytes and the signed displacement
+# interpretation, starting from the byte immediately after the instruction.
+theorem rgRel (l : SeImage) (p : Nat) (d : SpMap) :
+    Eq SxSite (siCode (seResolve d (rgFive l) p) ib04) (rgJump (d (swAdd (add p ib14) ib56))) :=
+  refl SxSite (rgJump (d (swAdd (add p ib14) ib56)))
+
+theorem rgPlaced (b : Nat) (d : SpMap) :
+    Eq SxSite (siCode (seResolve d clImage b) ib0b) (rgJump (d (swAdd (add b ib2d) ib56))) :=
+  trans SxSite (siCode (seResolve d clImage b) ib0b) (siCode (seResolve d rgBlock (add b ib19)) ib04)
+    (rgJump (d (swAdd (add b ib2d) ib56))) (rgShift b d ib04) (rgRel rgRest (add b ib19) d)
+
+# Cut the actual assembly at the failure return. The site's ordinal and
+# start address come from the prefix, not from the proposed jump target.
+def rgFront : SeImage := bmImage (rsTake cl_pp0_0 ib21) cl_dd0_0
+def rgTail : SeImage := rsDrop (rsDrop (rsDrop clTail))
+theorem rgView : Eq SeImage clImage (seAppend rgFront rgTail) := refl SeImage clImage
+theorem rgCount : Eq Nat (clCount rgFront) ib21 := refl Nat ib21
+theorem rgLive : Holds (clLive rgFront) := decide
+theorem rgLength : Eq Nat (siLength (seText rgFront)) ib83 := refl Nat ib83
+
+theorem rgLookup (b : Nat) : Eq Nat (seLookup b clImage (add b ib83)) ib21 :=
+  let q := seAppend rgFront rgTail;
+  let end := clEnd rgFront b;
+  let pos := rgLength (fun (n : Nat) => Eq Nat end (add b n)) (clWidth rgFront b);
+  symm SeImage clImage q rgView (fun (l : SeImage) => Eq Nat (seLookup b l (add b ib83)) ib21)
+    (pos (fun (p : Nat) => Eq Nat (seLookup b q p) ib21)
+      (rgCount (fun (n : Nat) => Eq Nat (seLookup b q end) n) (clLocate rgTail rgFront b rgLive)))
+
+theorem rgTarget (b : Nat) (fits : Lt (add b ib8c) swBase) :
+    Eq Nat (seLookup b clImage (swAdd (add b ib2d) ib56)) ib21 :=
+  let addr := add b ib83;
+  let exact := add_assoc b ib2d ib56;
+  let sum := add (add b ib2d) ib56;
+  let small := le_trans (succ addr) (add b ib8d) swBase (add_le_add_l ib84 ib8d b decide) fits;
+  let word := arWord sum (symm Nat sum addr exact (fun (n : Nat) => Lt n swBase) small);
+  symm Nat (swWord sum) addr (trans Nat (swWord sum) sum addr word exact)
+    (fun (p : Nat) => Eq Nat (seLookup b clImage p) ib21) (rgLookup b)
+
+theorem rgLoaded11 (m : SpMap) (b : Nat) (h : GbAt b clText m) (fits : Lt (add b ib8c) swBase) :
+    Eq SxSite (siCode (clLoaded m b) ib0b) rgT11 :=
+  clFromRam m b h (fun (l : SiImage) => Eq SxSite (siCode l ib0b) rgT11)
+    (rgTarget b fits (fun (j : Nat) => Eq SxSite (siCode (seLink b clImage) ib0b) (rgJump j))
+      (rgPlaced b (seLookup b clImage)))
+
+# The guard spills the paint result, reloads it from RAM, clears RCX and
+# compares the registers. ZF in the resulting register file drives JE.
+def rgSlot (r : SpMap) : Nat := swSub (r eight) ib18
+def rgMem (r u : SpMap) (v : Nat) : SpMap := srStore u (rgSlot r) eight v
+def rgRegs (r : SpMap) (v : Nat) : SpMap := sxFlags (upd (upd r zero v) one zero)
+def rgNext (v : Nat) : Nat := pick Nat (beq v zero) ib21 ib0c
+
+theorem rgRead (r u : SpMap) (v : Nat) (word : Lt v swBase) :
+    Eq Nat (srLoad (rgMem r u v) (rgSlot r) eight) v := brRead u (rgSlot r) v word
+theorem rgOutside (r u : SpMap) (v p : Nat) (outside : SrOutside p (rgSlot r) eight) :
+    Eq Nat (rgMem r u v p) (u p) := srStore_outside u p eight (rgSlot r) v outside
+theorem rgRax (r : SpMap) (v : Nat) : Eq Nat (rgRegs r v zero) v := refl Nat v
+theorem rgRsp (r : SpMap) (v : Nat) : Eq Nat (rgRegs r v seven) (r seven) := refl Nat (r seven)
+theorem rgRbp (r : SpMap) (v : Nat) : Eq Nat (rgRegs r v eight) (r eight) := refl Nat (r eight)
+
+theorem rgBranch (tail : NList) (r u world ip : SpMap) (raw : SpEval) (env : SpEnv) (v : Nat) :
+    Eq SpConfig (blHead tail ib0b (rgRegs r v) u world ip raw env rgT11)
+      (blAtSite tail (rgNext v) (rgRegs r v) u world) :=
+  let run := fun (x : Nat) => blHead tail ib0b (rgRegs r x) u world ip raw env rgT11;
+  let end := fun (x : Nat) => blAtSite tail (rgNext x) (rgRegs r x) u world;
+  nat_cases v (fun (x : Nat) => Eq SpConfig (run x) (end x))
+    (refl SpConfig (end zero)) (fun (n : Nat) => refl SpConfig (end (succ n)))
+
+# Verify the transitions once with an abstract fetch map so conversion of
+# a one-step equality does not also unfold the entire paired decoder.
+theorem rgRun (code : SxCode) (s7 : Eq SxSite (code ib07) rgT7) (s8 : Eq SxSite (code ib08) rgT8)
+    (s9 : Eq SxSite (code ib09) rgT9) (s10 : Eq SxSite (code ib0a) rgT10) (s11 : Eq SxSite (code ib0b) rgT11)
+    (ip : SpMap) (eval : SpEval) (env : SpEnv) (tail : NList) (r u world : SpMap)
+    (v : Nat) (result : Eq Nat (r zero) v) (word : Lt v swBase) (post : SpConfig -> Prop) (rest : Nat)
+    (next : BlAfter (sxMachine code ip blPermit eval blQuiet env) post rest
+      (blAtSite tail (rgNext v) (rgRegs r v) (rgMem r u v) world)) :
+    BlAfter (sxMachine code ip blPermit eval blQuiet env) post (add rest ib05) (blAtSite tail ib07 r u world) :=
+  let step := sxMachine code ip blPermit eval blQuiet env;
+  let mem := rgMem r u v;
+  let reload := upd r zero v;
+  let compare := upd reload one zero;
+  let flags := rgRegs r v;
+  let c8 := blAtSite tail ib08 r mem world;
+  let c9 := blAtSite tail ib09 reload mem world;
+  let c10 := blAtSite tail ib0a compare mem world;
+  let c11 := blAtSite tail ib0b flags mem world;
+  let end := blAtSite tail (rgNext v) flags mem world;
+  let save := blPeek tail code ib07 r u world ip eval env rgT7 c8 s7
+    (congr Nat SpConfig (fun (x : Nat) => blAtSite tail ib08 r (rgMem r u x) world) (r zero) v result);
+  let load := blPeek tail code ib08 r mem world ip eval env rgT8 c9 s8
+    (congr Nat SpConfig (fun (x : Nat) => blAtSite tail ib09 (upd r zero x) mem world)
+      (srLoad mem (rgSlot r) eight) v (rgRead r u v word));
+  let clear := blPeek tail code ib09 reload mem world ip eval env rgT9 c10 s9
+    (refl SpConfig c10);
+  let cmp := blPeek tail code ib0a compare mem world ip eval env rgT10 c11 s10
+    (refl SpConfig c11);
+  let je := blPeek tail code ib0b flags mem world ip eval env rgT11 end s11
+    (rgBranch tail r mem world ip eval env v);
+  blStep step post (add rest ib04) (blAtSite tail ib07 r u world) c8 save
+    (blStep step post (add rest ib03) c8 c9 load
+      (blStep step post (add rest ib02) c9 c10 clear
+        (blStep step post (succ rest) c10 c11 cmp (blStep step post rest c11 end je next))))
+
+# The machine keeps the loaded code image m while data RAM u is the RAM
+# returned by paint. No precondition about that RAM or incoming flags.
+theorem rgSteps (m : SpMap) (b : Nat) (loaded : GbAt b clText m) (fits : Lt (add b ib8c) swBase)
+    (raw : SpEval) (env : SpEnv) (tail : NList) (r u world : SpMap)
+    (v : Nat) (result : Eq Nat (r zero) v) (word : Lt v swBase) (post : SpConfig -> Prop) (rest : Nat)
+    (next : BlAfter (blMachine b (bmRead ib46 m b) raw env) post rest
+      (blAtSite tail (rgNext v) (rgRegs r v) (rgMem r u v) world)) :
+    BlAfter (blMachine b (bmRead ib46 m b) raw env) post (add rest ib05) (blAtSite tail ib07 r u world) :=
+  let l := clLoaded m b;
+  rgRun (siCode l) (rgLoaded7 m b loaded) (rgLoaded8 m b loaded) (rgLoaded9 m b loaded)
+    (rgLoaded10 m b loaded) (rgLoaded11 m b loaded fits) (siIp b l) (siRaw raw) env tail r u world
+    v result word post rest next
+
+theorem rgOne (m : SpMap) (b : Nat) (loaded : GbAt b clText m) (fits : Lt (add b ib8c) swBase)
+    (raw : SpEval) (env : SpEnv) (tail : NList) (r u world : SpMap) (result : Eq Nat (r zero) one)
+    (post : SpConfig -> Prop) (rest : Nat)
+    (next : BlAfter (blMachine b (bmRead ib46 m b) raw env) post rest
+      (blAtSite tail ib0c (rgRegs r one) (rgMem r u one) world)) :
+    BlAfter (blMachine b (bmRead ib46 m b) raw env) post (add rest ib05) (blAtSite tail ib07 r u world) :=
+  rgSteps m b loaded fits raw env tail r u world one result (blSmall one (len_below swWidth (n1 nz) decide))
+    post rest next
+
+theorem rgZero (m : SpMap) (b : Nat) (loaded : GbAt b clText m) (fits : Lt (add b ib8c) swBase)
+    (raw : SpEval) (env : SpEnv) (tail : NList) (r u world : SpMap) (result : Eq Nat (r zero) zero)
+    (post : SpConfig -> Prop) (rest : Nat)
+    (next : BlAfter (blMachine b (bmRead ib46 m b) raw env) post rest
+      (blAtSite tail ib21 (rgRegs r zero) (rgMem r u zero) world)) :
+    BlAfter (blMachine b (bmRead ib46 m b) raw env) post (add rest ib05) (blAtSite tail ib07 r u world) :=
+  rgSteps m b loaded fits raw env tail r u world zero result (blSmall zero (len_below swWidth nz decide))
+    post rest next

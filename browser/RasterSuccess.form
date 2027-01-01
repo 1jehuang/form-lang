@@ -1,0 +1,79 @@
+import RasterEntry
+import RasterFailure
+import RasterArguments
+import RasterTail
+
+# Begin at site 7 with the RAM returned by brPaint. Its result is spilled
+# before the overlay fields are read. The inputs to this contract are all
+# measured before that write, including the frame and document homes.
+structure RxReady (r u : SpMap) : Prop where
+  args : RaReady r u;
+  anchor : BlApart (raAddr r u ib98) (rgSlot r);
+  extent : BlApart (raAddr r u iba0) (rgSlot r);
+  matched : BlApart (raAddr r u ib28) (rgSlot r)
+
+def rxArgs (r u : SpMap) : SpMap := raArgs (rgRegs r one) (rgMem r u one)
+def rxMem (r u : SpMap) : SpMap := raMem (rgRegs r one) (rgMem r u one)
+
+theorem rxFrame (r u : SpMap) (args : RaReady r u) :
+    Eq Nat (raFrame (rgRegs r one) (rgMem r u one)) (raFrame r u) :=
+  blMiss u (sxSlot ib08 r) (rgSlot r) one (raFrame r u)
+    (RaReady_stack r u args ib08 ib18 decide decide) (eq_refl (raFrame r u))
+
+theorem rxAddr (r u : SpMap) (args : RaReady r u) (off : Nat) :
+    Eq Nat (raAddr (rgRegs r one) (rgMem r u one) off) (raAddr r u off) :=
+  congr Nat Nat (fun (v : Nat) => swAdd v off) (raFrame (rgRegs r one) (rgMem r u one)) (raFrame r u)
+    (rxFrame r u args)
+
+theorem rxReady (r u : SpMap) (args : RaReady r u) : RaReady (rgRegs r one) (rgMem r u one) :=
+  let a := rgRegs r one;
+  let m := rgMem r u one;
+  let keep := fun (off slot : Nat) => symm Nat (raAddr a m off) (raAddr r u off) (rxAddr r u args off)
+    (fun (p : Nat) => BlApart p (sxSlot slot r));
+  RaReady_mk a m (blByteStore u (RaReady_bytes r u args) (rgSlot r) eight one) (RaReady_stack r u args)
+    (keep iba0 ib20 (RaReady_extentA r u args)) (keep ib28 ib20 (RaReady_matchA r u args))
+    (keep ib28 ib28 (RaReady_matchE r u args))
+
+theorem rxField (r u : SpMap) (args : RaReady r u) (off : Nat) (apart : BlApart (raAddr r u off) (rgSlot r)) :
+    Eq Nat (srLoad (rgMem r u one) (raAddr (rgRegs r one) (rgMem r u one) off) eight)
+      (srLoad u (raAddr r u off) eight) :=
+  let a := raAddr (rgRegs r one) (rgMem r u one) off;
+  let b := raAddr r u off;
+  let get := fun (p : Nat) => srLoad (rgMem r u one) p eight;
+  let x := srLoad u b eight;
+  trans Nat (get a) (get b) x (congr Nat Nat get a b (rxAddr r u args off))
+    (blMiss u b (rgSlot r) one x apart (eq_refl x))
+
+theorem rxDoc (r u : SpMap) (ready : RxReady r u) : Eq Nat (rxArgs r u four) (raDoc r u) :=
+  blMiss u (sxSlot ib10 r) (rgSlot r) one (raDoc r u)
+    (RaReady_stack r u (RxReady_args r u ready) ib10 ib18 decide decide) (eq_refl (raDoc r u))
+theorem rxAnchor (r u : SpMap) (ready : RxReady r u) : Eq Nat (rxArgs r u three) (raAnchor r u) :=
+  rxField r u (RxReady_args r u ready) ib98 (RxReady_anchor r u ready)
+theorem rxExtent (r u : SpMap) (ready : RxReady r u) : Eq Nat (rxArgs r u two) (raExtent r u) :=
+  rxField r u (RxReady_args r u ready) iba0 (RxReady_extent r u ready)
+theorem rxMatch (r u : SpMap) (ready : RxReady r u) : Eq Nat (rxArgs r u one) (raMatch r u) :=
+  rxField r u (RxReady_args r u ready) ib28 (RxReady_matched r u ready)
+theorem rxRsp (r u : SpMap) : Eq Nat (rxArgs r u seven) (r seven) := eq_refl (r seven)
+theorem rxRbp (r u : SpMap) : Eq Nat (rxArgs r u eight) (r eight) := eq_refl (r eight)
+
+theorem rxOutside (r u : SpMap) (p : Nat) (spill : SrOutside p (rgSlot r) eight) (fields : RaOutside r p) :
+    Eq Nat (rxMem r u p) (u p) :=
+  trans Nat (rxMem r u p) (rgMem r u one p) (u p)
+    (raEffect (rgRegs r one) (rgMem r u one) p fields) (rgOutside r u one p spill)
+
+theorem rxBytes (r u : SpMap) (bytes : BlBytes u) : BlBytes (rxMem r u) :=
+  raBytes (rgRegs r one) (rgMem r u one) (blByteStore u bytes (rgSlot r) eight one)
+
+# Keep one instruction image throughout. Execution reaches the actual
+# overlay CALL, but this theorem does not execute or resolve that call.
+theorem rasterSuccess (m : SpMap) (b : Nat) (loaded : GbAt b clText m) (fits : Lt (add b ib8c) swBase)
+    (raw : SpEval) (env : SpEnv) (tail : NList) (r u world : SpMap)
+    (ok : Eq Nat (r zero) one) (ready : RxReady r u) :
+    Eq SpConfig (shFinal (spRun (blMachine b (bmRead ib46 m b) raw env) ib12
+      (blAtSite tail ib07 r u world))) (blAtSite tail ib19 (rxArgs r u) (rxMem r u) world) :=
+  let l := clLoaded m b;
+  let end := blAtSite tail ib19 (rxArgs r u) (rxMem r u) world;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let args := raPrepare (siCode l) (raLoadedSites m b loaded) (siIp b l) (siRaw raw) env tail
+    (rgRegs r one) (rgMem r u one) world (rxReady r u (RxReady_args r u ready)) post zero (refl SpConfig end);
+  rgOne m b loaded fits raw env tail r u world ok post ib0d args

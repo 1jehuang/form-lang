@@ -1,0 +1,116 @@
+import RasterGuard
+import RasterEpilogue
+
+# The taken guard skips both CALLs and the entire success return. Resolve
+# MOV $0,%rax, LEAVE and RET against the same loaded pair as the guard.
+def rzT33 : SxSite := sxOrd so_l zero ib30 (ic48 (icc7 (icc0 (ic00 (ic00 (ic00 (ic00 nil)))))))
+theorem rzLoaded33 (m : SpMap) (b : Nat) (h : GbAt b clText m) :
+    Eq SxSite (siCode (clLoaded m b) ib21) rzT33 :=
+  rsLoaded m b h ib08 rzT33 (fun (p : Nat) (d : SpMap) => refl SxSite rzT33)
+theorem rzLoaded34 (m : SpMap) (b : Nat) (h : GbAt b clText m) :
+    Eq SxSite (siCode (clLoaded m b) ib22) rsT31 :=
+  rsLoaded m b h ib09 rsT31 (fun (p : Nat) (d : SpMap) => refl SxSite rsT31)
+theorem rzLoaded35 (m : SpMap) (b : Nat) (h : GbAt b clText m) :
+    Eq SxSite (siCode (clLoaded m b) ib23) rsT32 :=
+  rsLoaded m b h ib0a rsT32 (fun (p : Nat) (d : SpMap) => refl SxSite rsT32)
+
+# All saved words are read from entry RAM u. Only the guard's private
+# paint-result slot changes, even when the logical continuation is empty.
+def rzLeave (r u : SpMap) : SpMap :=
+  upd (upd (upd (rgRegs r zero) zero zero) seven (reTop r)) eight (srLoad u (r eight) eight)
+def rzReg (r u : SpMap) : SpMap := upd (rzLeave r u) seven (swAdd (reTop r) eight)
+def rzEnd (r u world : SpMap) : SpConfig :=
+  spconfig ib23 nil (spstate (rzReg r u) (rgMem r u zero) world) yes no
+
+theorem rzRax (r u : SpMap) : Eq Nat (rzReg r u zero) zero := eq_refl zero
+theorem rzRbp (r u : SpMap) : Eq Nat (rzReg r u eight) (srLoad u (r eight) eight) := eq_refl (srLoad u (r eight) eight)
+theorem rzRsp (r u : SpMap) : Eq Nat (rzReg r u seven) (swAdd (reTop r) eight) := eq_refl (swAdd (reTop r) eight)
+theorem rzExtra (r u : SpMap) (i : Nat) :
+    Eq Nat (rzReg r u (add i ib0b)) (r (add i ib0b)) := eq_refl (r (add i ib0b))
+theorem rzOutside (r u : SpMap) (p : Nat) (outside : SrOutside p (rgSlot r) eight) :
+    Eq Nat (rgMem r u zero p) (u p) := rgOutside r u zero p outside
+
+# The failure RET is at a different ordinal from reBack. Generalize the
+# guard calculation over the RET site, keeping its actual 0x30 frame size.
+theorem rzBack (pc next : Nat) (tail : NList) (r u world ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (valid : Eq Nat (srLoad u (r seven) eight) (ip next)) :
+    Eq SpConfig (blHead (cons next tail) pc r u world ip raw env rsT32)
+      (blAtSite tail next (upd r seven (swAdd (r seven) eight)) u world) :=
+  let saved := srLoad u (r seven) eight;
+  let a := upd r seven (swAdd (r seven) eight);
+  let good := spresult (spstate a u world) ib30 saved no no no;
+  let bad := spresult (spstate r u world) ib30 zero no yes no;
+  let start := blAtSite (cons next tail) pc r u world;
+  let fetch := sxFetch (fun (i : Nat) => rsT32);
+  let run := fun (b : Bit) =>
+    let eval := fun (c : SpConfig) (tag : MeTag) (bytes : NList) => pick SpResult b good bad;
+    shFinal (spRun (spMachine fetch eval blQuiet env) one start);
+  congr Bit SpConfig run (beq (ip next) saved) yes (beq_complete (ip next) saved (symm Nat saved (ip next) valid))
+
+# Verify the three real return instructions without unfolding the loaded
+# decoder inside each step. LEAVE uses the saved RBP despite the spill.
+theorem rzTail (code : SxCode) (s33 : Eq SxSite (code ib21) rzT33) (s34 : Eq SxSite (code ib22) rsT31)
+    (s35 : Eq SxSite (code ib23) rsT32) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r u world : SpMap) (frame : BlApart (r eight) (rgSlot r)) (end : SpConfig)
+    (ret : Eq SpConfig (blHead chain ib23 (rzLeave r u) (rgMem r u zero) world ip raw env rsT32) end) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (fun (c : SpConfig) => Eq SpConfig c end)
+      three (blAtSite chain ib21 (rgRegs r zero) (rgMem r u zero) world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let mem := rgMem r u zero;
+  let flags := rgRegs r zero;
+  let a := upd flags zero zero;
+  let c33 := blAtSite chain ib21 flags mem world;
+  let c34 := blAtSite chain ib22 a mem world;
+  let c35 := blAtSite chain ib23 (rzLeave r u) mem world;
+  let clear := blPeek chain code ib21 flags mem world ip raw env rzT33 c34 s33 (refl SpConfig c34);
+  let saved := srLoad u (r eight) eight;
+  let leave := blPeek chain code ib22 a mem world ip raw env rsT31 c35 s34
+    (congr Nat SpConfig (fun (x : Nat) => blAtSite chain ib23 (upd (upd a seven (reTop r)) eight x) mem world)
+      (srLoad mem (r eight) eight) saved (blMiss u (r eight) (rgSlot r) zero saved frame (eq_refl saved)));
+  blStep step post two c33 c34 clear
+    (blStep step post one c34 c35 leave
+      (blPeek chain code ib23 (rzLeave r u) mem world ip raw env rsT32 end s35 ret))
+
+# Join the five-step zero branch and the three-step rejection path.
+theorem rzRun (m : SpMap) (b : Nat) (loaded : GbAt b clText m) (fits : Lt (add b ib8c) swBase)
+    (raw : SpEval) (env : SpEnv) (chain : NList) (r u world : SpMap) (result : Eq Nat (r zero) zero)
+    (frame : BlApart (r eight) (rgSlot r)) (end : SpConfig)
+    (ret : Eq SpConfig (blHead chain ib23 (rzLeave r u) (rgMem r u zero) world
+      (siIp b (clLoaded m b)) (siRaw raw) env rsT32) end) :
+    BlAfter (blMachine b (bmRead ib46 m b) raw env) (fun (c : SpConfig) => Eq SpConfig c end)
+      eight (blAtSite chain ib07 r u world) :=
+  let l := clLoaded m b;
+  rgZero m b loaded fits raw env chain r u world result (fun (c : SpConfig) => Eq SpConfig c end) three
+    (rzTail (siCode l) (rzLoaded33 m b loaded) (rzLoaded34 m b loaded) (rzLoaded35 m b loaded)
+      (siIp b l) (siRaw raw) env chain r u world frame end ret)
+
+# A nonempty logical caller must match the saved physical link in the
+# entry RAM. Separation transfers this exact link through the only store.
+theorem rzResume (m : SpMap) (b : Nat) (loaded : GbAt b clText m) (fits : Lt (add b ib8c) swBase)
+    (raw : SpEval) (env : SpEnv) (next : Nat) (tail : NList) (r u world : SpMap)
+    (result : Eq Nat (r zero) zero) (frame : BlApart (r eight) (rgSlot r))
+    (apart : BlApart (reTop r) (rgSlot r)) (link : Eq Nat (srLoad u (reTop r) eight) (siIp b (clLoaded m b) next)) :
+    BlAfter (blMachine b (bmRead ib46 m b) raw env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite tail next (rzReg r u) (rgMem r u zero) world))
+      eight (blAtSite (cons next tail) ib07 r u world) :=
+  let ip := siIp b (clLoaded m b);
+  let valid := blMiss u (reTop r) (rgSlot r) zero (ip next) apart link;
+  rzRun m b loaded fits raw env (cons next tail) r u world result frame
+    (blAtSite tail next (rzReg r u) (rgMem r u zero) world)
+    (rzBack ib23 next tail (rzLeave r u) (rgMem r u zero) world ip (siRaw raw) env valid)
+
+# Keep the empty-stack reduction independent of the loaded IP map.
+theorem rzStop (ip : SpMap) (raw : SpEval) (env : SpEnv) (r u world : SpMap) :
+    Eq SpConfig (blHead nil ib23 (rzLeave r u) (rgMem r u zero) world ip raw env rsT32) (rzEnd r u world) :=
+  refl SpConfig (rzEnd r u world)
+
+# With an empty continuation the same RET terminates at site 35. Nothing
+# about the contents of the saved link is assumed in this case.
+theorem rzSteps (m : SpMap) (b : Nat) (loaded : GbAt b clText m) (fits : Lt (add b ib8c) swBase)
+    (raw : SpEval) (env : SpEnv) (r u world : SpMap) (result : Eq Nat (r zero) zero)
+    (frame : BlApart (r eight) (rgSlot r)) :
+    BlAfter (blMachine b (bmRead ib46 m b) raw env) (fun (c : SpConfig) => Eq SpConfig c (rzEnd r u world))
+      eight (blAtSite nil ib07 r u world) :=
+  rzRun m b loaded fits raw env nil r u world result frame (rzEnd r u world)
+    (rzStop (siIp b (clLoaded m b)) (siRaw raw) env r u world)
