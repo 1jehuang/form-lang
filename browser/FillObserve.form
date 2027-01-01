@@ -1,0 +1,69 @@
+import FillGrid
+import FillChannels
+
+# One bound serves both the outside frame and the pitch separation proof.
+theorem foByte (w i d : Nat) (x : Lt i w) (byte : Lt d four) :
+    Lt (add (mul four i) d) (mul four w) :=
+  le_trans (succ (add (mul four i) d)) (mul four (succ i)) (mul four w)
+    (add_le_add_l (succ d) four (mul four i) byte)
+    (rw_le (mul (succ i) four) (mul w four) (mul four (succ i)) (mul four w)
+      (mul_comm four (succ i)) (mul_comm four w) (mul_le_mul_r four (succ i) w x))
+
+# Peel rows, then use the row frame to discard their individual stores.
+theorem foSkip (p pitch w h c a : Nat) (m : SpMap)
+    (away : forall (j : Nat), Lt j h -> forall (i : Nat), Lt i w -> SrOutside a (fyAt p pitch i j) four) :
+    Eq Nat (fyGrid c w pitch h p m a) (m a) :=
+  let skips := fun (r : Nat) => forall (i : Nat), Lt i w -> SrOutside a (frAt r i) four;
+  let clear := fun (q k : Nat) => forall (j : Nat), Lt j k -> skips (fyRow q pitch j);
+  let P := fun (k : Nat) => forall (q : Nat) (s : SpMap), clear q k -> Eq Nat (fyGrid c w pitch k q s a) (s a);
+  natInd P (fun (q : Nat) (s : SpMap) (miss : clear q zero) => eq_refl (s a))
+    (fun (k : Nat) (ih : P k) (q : Nat) (s : SpMap) (miss : clear q (succ k)) =>
+      let row := frFold c w q s;
+      trans Nat (fyGrid c w pitch (succ k) q s a) (row a) (s a)
+        (ih (add q pitch) row (fun (j : Nat) (lt : Lt j k) => fyShift q pitch j skips (miss (succ j) lt)))
+        (fcOutside q w c s a (miss zero (le_zero k)))) h p m away
+
+# Only the painted spans matter, not their pitch-sized envelopes. This
+# includes padding and empty grids and does not require disjoint rows.
+theorem fyOutside (p pitch w h c a : Nat) (m : SpMap)
+    (away : forall (j : Nat), Lt j h -> SrOutside a (fyRow p pitch j) (mul four w)) :
+    Eq Nat (fyGrid c w pitch h p m a) (m a) :=
+  foSkip p pitch w h c a m (fun (j : Nat) (y : Lt j h) (i : Nat) (x : Lt i w) (d : Nat) (byte : Lt d four) =>
+    let row := fyRow p pitch j;
+    let offset := add (mul four i) d;
+    symm Nat (add (frAt row i) d) (add row offset) (add_assoc row (mul four i) d)
+      (fun (q : Nat) => Same (beq a q) no) (away j y offset (foByte w i d x byte)))
+
+# Every byte of a first-row pixel is strictly below the next row base,
+# hence below all stores in the tail even when the pitch is tight.
+theorem foHeadAgree (p pitch w h c i : Nat) (m : SpMap) (stride : Le (mul four w) pitch) (x : Lt i w) :
+    bdAgree (fyGrid c w pitch (succ h) p m) (frFold c w p m) (frAt p i) four :=
+  let next := add p pitch;
+  fun (d : Nat) (byte : Lt d four) =>
+    let q := add (frAt p i) d;
+    let offset := add (mul four i) d;
+    let before := symm Nat q (add p offset) (add_assoc p (mul four i) d) (fun (a : Nat) => Lt a next)
+      (add_le_add_l (succ offset) pitch p (le_trans (succ offset) (mul four w) pitch (foByte w i d x byte) stride));
+    foSkip next pitch w h c q (frFold c w p m) (fun (j : Nat) (y : Lt j h) (k : Nat) (z : Lt k w) =>
+      let row := fyRow next pitch j;
+      let cell := frAt row k;
+      fcBefore q cell (le_trans (succ q) next cell before
+        (le_trans next row cell (le_add_r next (mul pitch j)) (le_add_r row (mul four k)))))
+
+# Rebase earlier rows until the target row is first. Its own fold gives
+# the BGR0 witnesses, observed through the unchanged four-byte window.
+theorem fyPixel (p pitch w h c i j : Nat) (m : SpMap) (rgb : PxRGB c)
+    (stride : Le (mul four w) pitch) (x : Lt i w) (y : Lt j h) :
+    forall (Q : Prop), PxChannels (fyGrid c w pitch h p m) (fyAt p pitch i j) c Q -> Q :=
+  let observe := fun (r : Nat) (out : SpMap) => forall (Q : Prop), PxChannels out (frAt r i) c Q -> Q;
+  let P := fun (k : Nat) => forall (a : Nat) (s : SpMap) (t : Nat), Lt t k ->
+    observe (fyRow a pitch t) (fyGrid c w pitch k a s);
+  natInd P (fun (a : Nat) (s : SpMap) (t : Nat) => not_succ_le_zero t (observe (fyRow a pitch t) s))
+    (fun (k : Nat) (ih : P k) (a : Nat) (s : SpMap) (t : Nat) =>
+      let next := add a pitch;
+      let out := fyGrid c w pitch (succ k) a s;
+      nat_cases t (fun (u : Nat) => Lt u (succ k) -> observe (fyRow a pitch u) out)
+        (fun (lt : Lt zero (succ k)) => fcPixel a w c s out rgb i x (foHeadAgree a pitch w k c i s stride x))
+        (fun (u : Nat) (lt : Lt (succ u) (succ k)) =>
+          symm Nat (fyRow a pitch (succ u)) (fyRow next pitch u) (fyShift a pitch u)
+            (fun (r : Nat) => observe r out) (ih next (frFold c w a s) u lt))) h p m j y

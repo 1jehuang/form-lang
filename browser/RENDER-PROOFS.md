@@ -351,6 +351,58 @@ and exclude interrupts. Source slicing and quotation are trusted. Neither
 the real loader or CPU, the C adapter, general procedure lowering nor file
 integrity after checking is established here.
 
+### The loaded rectangle, from the return of brPixel
+
+The same build must pass a second semantic job, not a second build of the
+browser. It copies the complete `brPixel` and `brFill` procedures from
+`Raster.form`, their approved flows and all five `brFill` cuts. The 113-site,
+438-byte `brFill` quotation comes from the original assembly and mapped RX
+interval. The two jobs share the staged libraries and source seals. Keeping
+whole histories in separate roots fits the existing limit on the serialized
+proof frame without raising that limit or introducing a cut inside a run.
+The joint production architecture still checks the original compositions.
+
+`fillLoadedPaint` starts at site 68. Its input RAX is the nonzero pointer
+returned by `brPixel`, **not** a result derived by executing that call here.
+For a positive clipped rectangle of width W and height H, one `spRun` takes
+exactly `13 + H * (6 + 11 * W + 12) + 3` instructions through RET:
+
+| Sites | Executed instructions |
+| --- | --- |
+| 68–80 | Save and test RAX, fall through the near JE, multiply the clipped width and surface width by four, and store both. |
+| 81–86 | Initialize the cursor and exclusive stop for each row. |
+| 87–97 | Store one four-byte pixel, advance the cursor and resolve the signed JB to 87 or fall through to 98. |
+| 98–109 | Increment y, add the pitch, compare with bottom and resolve the second JB to 81 or fall through to 110. |
+| 110–112 | Set RAX to zero, LEAVE, then RET using the surviving saved frame and physical link. |
+
+The inner and outer inductions are `fmRun` and `ftRun`. Their direct
+loaded specializations include `fillLoadedRow` (87 to 98) and
+`fillLoadedRectangle` (81 through RET). Neither assumes loop termination,
+readback of the next row's inputs or a correct jump destination. Only the
+unused final row pointer may wrap. `fillLoadedNull` checks the other outcome:
+RAX zero takes the near JE to 110 and returns in eight steps, changing no
+RAM outside the row-pointer spill. Both paths cover an empty continuation
+and a nonempty one whose initial saved link names its head.
+
+On the source side, `FwSource` checks the paint cut with exactly one call
+on the original document and coordinates, supplies the same RAX result,
+and checks the zero return at done. `FySource` constructs the least joint
+execution of the reflected line and fill cuts. The independent natural
+fold `fyGrid` advances by the full pitch, not the clipped width. For
+`0 <= i < W` and `0 <= j < H` the returned machine's `gdRam` contains B, G,
+R, 0 at `pixels + 4 * ((x + i) + width * (row + j))`, where `row` is relative
+to the viewport. Every byte outside the written row spans and six private
+homes is unchanged from site 68. This includes padding. The result also
+identifies the return register, restored RBP and RSP, world and continuation.
+
+`FvStart` requires the initial unscaled homes, the supplied pointer, a
+bounded packed allocation and viewport, clipping inequalities, byte-valued
+RAM and physical stack separation. The color must fit RGB. These hypotheses
+are **not** a proof of the preceding machine clipping, the call to `brPixel`,
+or execution of `brPaint`. The tests reapprove incorrect source and flow
+pairs, change matching assembly operands and RX bytes, shorten a protected
+span and substitute entry RAM for the final pixel observation.
+
 ## Concrete documents, every pixel
 
 Before publication [document_proof.py](document_proof.py) starts the same
@@ -611,6 +663,7 @@ python3 -B -Werror browser/test_render_model.py -v
 python3 -B -Werror browser/test_overflow.py -v
 python3 -B -Werror browser/test_render_model.py --all-widths
 python3 -B -Werror browser/test_flow.py -v
+python3 -B -Werror browser/test_lowering_proof.py -v
 ```
 
 `test_responsive_command_and_card_rows` exercises a layered sheet, inherited

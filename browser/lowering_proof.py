@@ -1,13 +1,10 @@
-"""Replay rfPublish and the rfRaster paths on the private RX bytes.
+"""Replay the loaded rfRaster paths, publication and brFill post-call paths.
 
-The ordinary whole-component architecture and machine checks remain required.
-This extra Form root reflects the *verbatim* procedure against its original
-flow, not a regenerated plan. Form checks the proposed linked sites against
-machine_proof's encoding, and their spRun endpoint against ArchBody_rfPublish
-and the renderer's shared published memory transition.
-The source slice, ELF placement and quotation are trusted adapters. Both
-the isolated entry and rfRaster's segments use immutable instruction fetch,
-no interrupts and permitted accesses, not a loader or physical CPU theorem.
+Whole-component architecture and machine checks remain required. Each
+semantic job reflects verbatim procedures with their approved flows. The
+source slice, ELF placement and quotation are trusted adapters. Runs use
+immutable instruction fetch, permitted accesses and no interrupts. They
+are not loader or CPU theorems and do not execute the earlier brPixel call.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -25,8 +22,12 @@ RAM = ('PixelRam', 'ByteRam')
 PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout', 'PublishCaller',
           'RasterSites', 'RasterPrepare', 'RasterEpilogue', 'RasterSaved', 'RasterTail',
           'RasterEntry', 'RasterGuard', 'RasterFailure', 'RasterArguments', 'RasterSuccess',
+          'FillSites', 'FillPlacement', 'FillStep', 'FillSource', 'FillRun', 'FillChannels',
+          'FillLoaded', 'FillLine', 'FillNext', 'FillGrid', 'FillReflect', 'FillObserve',
+          'FillHomes', 'FillSequence', 'FillRectangle', 'FillExit', 'FillResult', 'FillReturn',
+          'FillGeometry', 'FillScaleSites', 'FillScale', 'FillContinue', 'FillSurface', 'FillResume', 'FillNull',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = '42d2d66c7243d7aed1a100d634cc415e6daf83b30f51d190eb2254f2ecc3c467'
+PIN = 'e7c359652c18b77ac9860d8486c7b99b6f220a8b9dc4110cc7d6726f77f3e6f0'
 
 
 def _libraries(source):
@@ -86,19 +87,17 @@ def _pair(work, procs):
     return root, [*claims, 'clCallEncoding']
 
 
-def check(work, source, pin, procs):
-    """Called after machine.stage, with the same private link's procedures."""
-    work, source = Path(work), Path(source)
+def _stage(work, source, pin):
+    """Bind both jobs to one approved source tree and one proof library."""
     profile = (source / 'Profile.form').read_bytes()
-    require(pin.split()[0].startswith('2:' + sha256(profile).hexdigest() + ':') and
-            'Display' in pin.split()[1:], 'unapproved lowering profile')
-    modules = re.findall(rb'(?m)^module Display ([0-9a-f]{64})$', profile)
-    require(modules == [proof_sources.closure(source, 'Display', SHARED + RAM)],
-            'changed Display lowering source closure')
-    bodies = re.findall(rb'(?ms)^proc rfPublish [^\n]+\n.*?^end\n', (source / 'Display.form').read_bytes())
-    flows = re.findall(rb'(?m)^proc rfPublish [^\n]+\nflow rfPublish : [^\n]+\n', profile)
-    candidates = [p for p in procs if p.name == 'rfPublish']
-    require(len(bodies) == len(flows) == len(candidates) == 1, 'missing or repeated rfPublish')
+    fields = pin.split()
+    require(fields[0].startswith('2:' + sha256(profile).hexdigest() + ':') and
+            {'Display', 'Raster'} <= set(fields[1:]), 'unapproved lowering profile')
+    for module, needed in [('Display', SHARED + RAM),
+                           ('Raster', ('Types', 'RenderModel', 'SurfaceModel', 'PixelMemory', 'FillModel'))]:
+        seals = re.findall(rb'(?m)^module ' + module.encode() + rb' ([0-9a-f]{64})$', profile)
+        require(seals == [proof_sources.closure(source, module, needed)],
+                f'changed {module} lowering source closure')
 
     digest = sha256()
     for path in _libraries(source):
@@ -108,35 +107,102 @@ def check(work, source, pin, procs):
     require(digest.hexdigest() == PIN, 'lowering proof closure differs from review')
     for name in SHARED:
         (work / f'{name}.form').write_bytes((source / f'{name}.form').read_bytes())
-    _layout(work, candidates[0])
-    _, paired = _pair(work, procs)
-    root = work / 'Publish.form'
-    root.write_bytes(b'import Types\nimport FrameTypes\nimport RasterSuccess\nsystem implements LowerProfile\n' + bodies[0])
-    # Only the derived replay root gets a fresh closure hash. Its contract is
-    # copied byte-for-byte from the reviewed profile, never from the code.
-    local = b'architecture 2\nmodule Publish ' + proof_sources.closure(work, 'Publish') + b'\n' + flows[0]
-    (work / 'LowerProfile.form').write_bytes(local)
-    key = '2:' + sha256(local).hexdigest() + ' Publish'
+    return profile
+
+
+def _slice(source, profile, module, procedures):
+    """Copy complete bodies and the exact approved rows, never infer a replacement flow."""
+    system = (source / f'{module}.form').read_bytes()
+    bodies, contracts, claims = [], [], []
+    for name, cuts in procedures:
+        token = name.encode('ascii')
+        body = re.findall(rb'(?ms)^proc ' + token + rb' [^\n]+\n.*?^end\n', system)
+        rows = re.findall(rb'(?m)^(?:proc|flow|cut) ' + token + rb' [^\n]+\n', profile)
+        expected = [b'proc ' + token + b' ', b'flow ' + token + b' : ']
+        expected.extend(b'cut ' + token + b' ' + cut.encode('ascii') + b' ' for cut in cuts)
+        require(len(body) == 1 and len(rows) == len(expected) and
+                all(row.startswith(prefix) for row, prefix in zip(rows, expected)),
+                f'missing, repeated or reordered {name} source obligations')
+        bodies.extend(body)
+        contracts.extend(rows)
+        for label in (name, *(f'{name}_{cut}' for cut in cuts)):
+            claims.extend((f'ArchBody_{label}', f'ArchFlow_{label}'))
+    return b''.join(bodies), b''.join(contracts), claims
+
+
+def _replay(work, job, entry, source_slice, claims):
+    # Host 63 bounds the serialized proof, not just the source bytes. Keep
+    # each entire semantic run in one job. Both are required before publish.
+    bodies, contracts, source_claims = source_slice
+    root = work / f'{job}.form'
+    profile = f'{job}Profile'
+    root.write_bytes(f'import Types\nimport FrameTypes\nimport {entry}\nsystem implements {profile}\n'.encode('ascii')
+                     + bodies)
+    local = (f'architecture 2\nmodule {job} '.encode('ascii') + proof_sources.closure(work, job) + b'\n'
+             + contracts)
+    (work / f'{profile}.form').write_bytes(local)
+    key = '2:' + sha256(local).hexdigest() + ' ' + job
     result = subprocess.run([machine.FORM, '--check', '--architecture', key, root.name], cwd=work,
                             env={}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
     require(result.returncode == 0 and 'axioms:' not in result.stdout,
-            'Form rejected rfPublish lowering:\n' + result.stdout[-700:])
+            f'Form rejected {job} lowering:\n' + result.stdout[-700:])
     lines = result.stdout.splitlines()
-    for name in ('ArchBody_rfPublish', 'ArchFlow_rfPublish', 'bytes_rfPublish_0', 'verifiedRF',
-                 'pxColor', 'pxBGR0', 'pxPalette', 'pxPointFrame', 'pxWideFrame',
-                 'blLayout', 'blRun', 'blLinkedRun', 'publishLowered', 'blEffect', 'publishEffect',
-                 'blKeep', 'blObservedPixel', 'publishPixel', *paired,
-                 'cl_bytes_rfRaster_0', 'cl_bytes_rfPublish_0', 'clSamePublish', 'clLandingOffset',
-                 'clLoadedCall', 'clLoadedSites', 'clLoadedReturnSite', 'clLoadedCallIp',
-                 'clLoadedReturnIp', 'clLoadedEntryIp', 'blWords', 'blByteStore', 'blPrefix',
-                 'blSavedLink', 'blSavedRsp', 'blSavedRbp', 'blSavedExtra', 'blResume', 'blBack',
-                 'clEffect', 'clPost', 'clEnter', 'clSteps', 'publishCalled', 'publishCalledPixel',
-                 'rsLoaded26', 'rsLoaded27', 'rsLoaded29', 'rsLoaded30', 'rsLoaded31', 'rsLoaded32',
-                 'rsPrepare', 'rsSafeLoad', 'reSteps', 'reResume', 'rtJoin', 'rtBytes', 'rtFinish',
-                 'rtReturn', 'rtSuffix', 'rasterTail', 'rtEffect', 'rtDeliver', 'rasterDelivered',
-                 'rpEntry', 'rpSaved', 'rpFrame', 'rpDoc', 'rpRdi', 'rpRbp', 'rpRsp', 'rpBytes', 'rpEffect',
-                 'rgEncoding', 'rgTarget', 'rgLoaded11', 'rgBranch', 'rgZero', 'rgOne', 'rzResume', 'rzSteps',
-                 'rzRax', 'rzRsp', 'rzRbp', 'rzExtra', 'rzOutside', 'raLoadedSites', 'raArguments',
-                 'rxDoc', 'rxAnchor', 'rxExtent', 'rxMatch', 'rxRsp', 'rxRbp', 'rxOutside', 'rxBytes',
-                 'rasterSuccess'):
+    for name in (*source_claims, *claims):
         require(lines.count(f'checked {name} by term') == 1, f'missing or repeated lowering claim: {name}')
+
+
+def _publication(work, source, profile, procs):
+    candidates = [p for p in procs if p.name == 'rfPublish']
+    require(len(candidates) == 1, 'missing or repeated rfPublish')
+    _layout(work, candidates[0])
+    _, paired = _pair(work, procs)
+    rows = _slice(source, profile, 'Display', [('rfPublish', ())])
+    claims = ('bytes_rfPublish_0', 'verifiedRF',
+              'pxColor', 'pxBGR0', 'pxPalette', 'pxPointFrame', 'pxWideFrame',
+              'blLayout', 'blRun', 'blLinkedRun', 'publishLowered', 'blEffect', 'publishEffect',
+              'blKeep', 'blObservedPixel', 'publishPixel', *paired,
+              'cl_bytes_rfRaster_0', 'cl_bytes_rfPublish_0', 'clSamePublish', 'clLandingOffset',
+              'clLoadedCall', 'clLoadedSites', 'clLoadedReturnSite', 'clLoadedCallIp',
+              'clLoadedReturnIp', 'clLoadedEntryIp', 'blWords', 'blByteStore', 'blPrefix',
+              'blSavedLink', 'blSavedRsp', 'blSavedRbp', 'blSavedExtra', 'blResume', 'blBack',
+              'clEffect', 'clPost', 'clEnter', 'clSteps', 'publishCalled', 'publishCalledPixel',
+              'rsLoaded26', 'rsLoaded27', 'rsLoaded29', 'rsLoaded30', 'rsLoaded31', 'rsLoaded32',
+              'rsPrepare', 'rsSafeLoad', 'reSteps', 'reResume', 'rtJoin', 'rtBytes', 'rtFinish',
+              'rtReturn', 'rtSuffix', 'rasterTail', 'rtEffect', 'rtDeliver', 'rasterDelivered',
+              'rpEntry', 'rpSaved', 'rpFrame', 'rpDoc', 'rpRdi', 'rpRbp', 'rpRsp', 'rpBytes', 'rpEffect',
+              'rgEncoding', 'rgTarget', 'rgLoaded11', 'rgBranch', 'rgZero', 'rgOne', 'rzResume', 'rzSteps',
+              'rzRax', 'rzRsp', 'rzRbp', 'rzExtra', 'rzOutside', 'raLoadedSites', 'raArguments',
+              'rxDoc', 'rxAnchor', 'rxExtent', 'rxMatch', 'rxRsp', 'rxRbp', 'rxOutside', 'rxBytes',
+              'rasterSuccess')
+    _replay(work, 'Publish', 'RasterSuccess', rows, claims)
+
+
+def _fill_image(work, procs):
+    candidates = [p for p in procs if p.name == 'brFill']
+    require(len(candidates) == 1, 'missing or repeated brFill')
+    require(len(candidates[0].code) == 113, 'unexpected brFill instruction count')
+    return machine.quote(work, 'Fill', candidates, prefix='fl_')
+
+
+def _rectangle(work, source, profile, procs):
+    _, image = _fill_image(work, procs)
+    rows = _slice(source, profile, 'Raster', [('brPixel', ()),
+                                               ('brFill', ('clipY', 'paint', 'line', 'fill', 'done'))])
+    claims = (*image, 'fl_bytes_brFill_0', 'flReads', 'flBack', 'flDest', 'flLoadedCode',
+              'fsStep', 'fsLt', 'fsLe', 'frSource', 'fmRun', 'fcPixel', 'fcOutside', 'fillLoadedRow',
+              'fiLoadedCode', 'fiStep', 'fiReady', 'fnDest', 'fnLoadedCode', 'fnLt', 'fnLe',
+              'fySource', 'fyPixel', 'fyOutside', 'ftHome', 'ftAfterPixels', 'ftAfterJump',
+              'ftPixels', 'ftLine', 'ftRun', 'feLoadedCode', 'feExit', 'feReject', 'fzResult',
+              'fzRead', 'fzLink', 'fzFinish', 'fzRun', 'fillLoadedRectangle',
+              'fhAt', 'fhFit', 'fhByte', 'fhOutside', 'fkDest', 'fkLoadedCode', 'fuStep', 'fuState',
+              'fwDone', 'fwPaint', 'fwZero', 'fvSpace', 'fvSafe', 'fvRestore', 'fvEffect', 'fvFrame',
+              'fvPixels', 'fvRun', 'fillLoadedPaint', 'fqRun', 'fillLoadedNull')
+    _replay(work, 'Rectangle', 'FillNull', rows, claims)
+
+
+def check(work, source, pin, procs):
+    """Called after machine.stage, with the same private link's procedures."""
+    work, source = Path(work), Path(source)
+    profile = _stage(work, source, pin)
+    _publication(work, source, profile, procs)
+    _rectangle(work, source, profile, procs)

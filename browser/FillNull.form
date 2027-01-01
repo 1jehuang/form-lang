@@ -1,0 +1,76 @@
+import FillResume
+
+# The null result takes the long JE directly to the three-instruction
+# return. Only one private word is touched. No pitch, surface, RGB or
+# multiplication bound is needed on this path.
+def FqOuter (ip r m : SpMap) : NList -> Prop := listRec (fun (l : NList) => Prop) Truth
+  (fun (next : Nat) (tail : NList) (unused : Prop) => forall (Q : Prop),
+    (BlApart (swAdd (r eight) eight) (fiRow r) ->
+     Eq Nat (srLoad m (swAdd (r eight) eight) eight) (ip next) -> Q) -> Q)
+
+theorem fqLink (ip r m : SpMap) : forall (chain : NList), FqOuter ip r m chain ->
+    FeLink chain ip (r eight) (fuSpill r m zero) :=
+  let a := swAdd (r eight) eight;
+  let u := fuSpill r m zero;
+  let P := fun (l : NList) => FqOuter ip r m l -> FeLink l ip (r eight) u;
+  siListInd P (fun (ok : Truth) => ok)
+    (fun (next : Nat) (tail : NList) (ih : P tail) (saved : FqOuter ip r m (cons next tail)) =>
+      saved (Eq Nat (srLoad u a eight) (ip next)) (blMiss m a (fiRow r) zero (ip next)))
+
+def FqFrame (r m u : SpMap) : Prop := forall (q : Nat), SrOutside q (fiRow r) eight -> Eq Nat (u q) (m q)
+
+structure FqPost (chain : NList) (r m world : SpMap) (h : Nat) (end : SpConfig) : Prop where
+  source : FwSource (fgHome r m ib08) (fgHome r m ib10) (fgHome r m ib18) zero (fgHome r m ib20)
+    (succ h) (fgHome r m ib30) (fgHome r m ib38) m m;
+  limit : Eq Nat (fgHome r m ib40) (add (fgHome r m ib18) (succ h));
+  returned : FzReturn chain world (r eight) m end;
+  ram : Eq SpMap (gdRam end) (fuSpill r m zero);
+  frame : FqFrame r m (gdRam end)
+
+theorem fqFinish (chain : NList) (r m world : SpMap) (h : Nat)
+    (limit : Eq Nat (fgHome r m ib40) (add (fgHome r m ib18) (succ h))) (saved : BlApart (r eight) (fiRow r)) :
+    FqPost chain r m world h (feEnd chain (feRegs (fuTest r zero) (fuSpill r m zero)) (fuSpill r m zero) world) :=
+  let fp := r eight;
+  let u := fuSpill r m zero;
+  let v := feRegs (fuTest r zero) u;
+  let end := feEnd chain v u world;
+  let ram := fzRam v u world chain;
+  let top := swAdd (swAdd fp eight) eight;
+  let old := srLoad m fp eight;
+  let ret := fun (Q : Prop) (give : forall (a t : SpMap), Eq SpConfig end (feEnd chain a t world) ->
+      Eq Nat (a zero) zero -> Eq Nat (a eight) old -> Eq Nat (a seven) top -> Q) =>
+    give v u (refl SpConfig end) (refl Nat zero) (blMiss m fp (fiRow r) zero old saved (eq_refl old)) (refl Nat top);
+  let frame := fun (q : Nat) (clear : SrOutside q (fiRow r) eight) =>
+    symm SpMap (gdRam end) u ram (fun (t : SpMap) => Eq Nat (t q) (m q)) (fuSpillOutside r m zero q clear);
+  let home := fgHome r m;
+  FqPost_mk chain r m world h end (fwZero (home ib08) (home ib10) (home ib18) (home ib20) h (home ib30) (home ib38) m)
+    limit ret ram frame
+
+theorem fqRun (code : SxCode) (scale : FkCode code) (exit : FeCode code) (ip : SpMap)
+    (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (h : Nat)
+    (limit : Eq Nat (fgHome r m ib40) (add (fgHome r m ib18) (succ h))) (null : Eq Nat (r zero) zero)
+    (saved : BlApart (r eight) (fiRow r)) (outer : FqOuter ip r m chain) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (FqPost chain r m world h) eight
+      (blAtSite chain ib44 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let u := fuSpill r m zero;
+  let a := fuTest r zero;
+  let mid := blAtSite chain ib6e a u world;
+  let end := feEnd chain (feRegs a u) u world;
+  let post := FqPost chain r m world h;
+  let head := fuZero code scale ip raw env chain r m world null;
+  let done := feExit code exit ip raw env chain a u world (fqLink ip r m chain outer);
+  let tail := symm SpConfig (shFinal (spRun step three mid)) end done post (fqFinish chain r m world h limit saved);
+  rtJoin step five three (blAtSite chain ib44 r m world) (fun (d : SpConfig) => Eq SpConfig d mid) post head
+    (fun (d : SpConfig) (eq : Eq SpConfig d mid) => symm SpConfig d mid eq (BlAfter step post three) tail)
+
+theorem fillLoadedNull (b : Nat) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (loaded : GbAt b fl_text_brFill_0 m) (text : Lt (add b (siLength fl_text_brFill_0)) swBase)
+    (h : Nat) (limit : Eq Nat (fgHome r m ib40) (add (fgHome r m ib18) (succ h)))
+    (null : Eq Nat (r zero) zero) (saved : BlApart (r eight) (fiRow r))
+    (outer : FqOuter (siIp b (seLink b (bmRead ib71 m b))) r m chain) :
+    FqPost chain r m world h
+      (shFinal (spRun (blMachine b (bmRead ib71 m b) raw env) eight (blAtSite chain ib44 r m world))) :=
+  let image := seLink b (bmRead ib71 m b);
+  fqRun (siCode image) (fkLoadedCode m b loaded text) (feLoadedCode m b loaded) (siIp b image) (siRaw raw)
+    env chain r m world h limit null saved outer

@@ -1,0 +1,104 @@
+import FillReturn
+import FillGeometry
+import FillScale
+
+# A natural surface with a clipped, nonempty rectangle. Each participating
+# word is initially separate from one allocation, not from a final map.
+def fvSize (width height : Nat) : Nat := mul four (mul width height)
+def FvClear (pixels width height a : Nat) : Prop := forall (i : Nat), Lt i eight ->
+  SrOutside (add a i) pixels (fvSize width height)
+def FvSpace (fp pixels width height : Nat) : Prop := forall (off : Nat), Le off ib60 ->
+  FvClear pixels width height (ftSlot fp off)
+
+def FvSaved (fp pixels width height a : Nat) : Prop := forall (Q : Prop),
+  (FvClear pixels width height a -> (forall (off : Nat), Le ib18 off -> Le off ib60 ->
+    BlApart a (ftSlot fp off)) -> Q) -> Q
+
+def FvOuter (ip : SpMap) (fp pixels width height : Nat) (m : SpMap) : NList -> Prop :=
+  listRec (fun (l : NList) => Prop) Truth
+    (fun (next : Nat) (tail : NList) (unused : Prop) => forall (Q : Prop),
+      (FvSaved fp pixels width height (swAdd fp eight) -> Eq Nat (srLoad m (swAdd fp eight) eight) (ip next) -> Q) -> Q)
+
+theorem fvSpace (fp pixels width height x row w h : Nat) (cols : Le (add x w) width)
+    (rows : Le (add row h) height) (space : FvSpace fp pixels width height) :
+    FtSpace fp (fhBase pixels width x row) w (mul four width) h :=
+  fun (j : Nat) (yj : Lt j h) (i : Nat) (xi : Lt i w) (off : Nat) (small : Le off ib60)
+      (d : Nat) (byte : Lt d eight) =>
+    fhOutside pixels width height x row w h cols rows (add (ftSlot fp off) d) (space off small d byte) i j xi yj
+
+# For a protected byte, the row-span test uses the same address as the
+# coordinate theorem at column zero and the natural exclusive edge.
+theorem fvSpan (pixels width height x row w h a : Nat) (cols : Le (add x w) width)
+    (rows : Le (add row h) height) (away : SrOutside a pixels (fvSize width height))
+    (j : Nat) (yj : Lt j h) : SrOutside a (fyRow (fhBase pixels width x row) (mul four width) j) (mul four w) :=
+  let base := fyRow (fhBase pixels width x row) (mul four width) j;
+  let line := add row j;
+  let index := add x (mul width line);
+  let start := mul four index;
+  let span := mul four w;
+  let cells := mul width height;
+  let edge := fhLimit width height (add x w) line cols (fhClip row h height j rows yj);
+  let cell := eq_trans (add_assoc x (mul width line) w)
+    (eq_trans (eq_congr (add x) (add_comm (mul width line) w)) (eq_symm (add_assoc x w (mul width line))));
+  let inside := symm Nat (add index w) (add (add x w) (mul width line)) cell (fun (n : Nat) => Le n cells) edge;
+  let small := mul_add_r four index w (fun (n : Nat) => Le n (mul four cells)) (fhMono four (add index w) cells inside);
+  fun (d : Nat) (byte : Lt d span) =>
+    let same := eq_trans (add_eq2 base (add pixels start) d d (fhAt pixels width x row zero j) (eq_refl d))
+      (add_assoc pixels start d);
+    let miss := away (add start d) (fhClip start span (mul four cells) d small byte);
+    symm Nat (add base d) (add pixels (add start d)) same (fun (q : Nat) => Same (beq a q) no) miss
+
+theorem fvSafe (fp pixels width height x row w h a : Nat) (cols : Le (add x w) width)
+    (rows : Le (add row h) height) (saved : FvSaved fp pixels width height a) :
+    FzSafe fp (fhBase pixels width x row) (mul four width) w h a :=
+  let pitch := mul four width;
+  let p := fhBase pixels width x row;
+  fun (i : Nat) (hi : Lt i eight) (Q : Prop) (give : FtOutside fp (add a i) ->
+      (forall (j : Nat), Lt j h -> SrOutside (add a i) (fyRow p pitch j) (mul four w)) -> Q) =>
+    saved Q (fun (away : FvClear pixels width height a)
+        (miss : forall (off : Nat), Le ib18 off -> Le off ib60 -> BlApart a (ftSlot fp off)) =>
+      let clear := fun (off : Nat) (lo : Le ib18 off) (hi2 : Le off ib60) => miss off lo hi2 i hi;
+      let skip := fun (off : Nat) => SrOutside (add a i) (ftSlot fp off) eight;
+      let out := fun (R : Prop) (use : skip ib18 -> skip ib50 -> skip ib58 -> skip ib60 -> R) =>
+        use (clear ib18 decide decide) (clear ib50 decide decide) (clear ib58 decide decide) (clear ib60 decide decide);
+      give out (fvSpan pixels width height x row w h (add a i) cols rows (away i hi)))
+
+# Transfer both physical links across the post-CALL pointer and scaling
+# stores before applying the rectangle's own frame theorem.
+theorem fvRead (r m : SpMap) (pixels width height p w a : Nat)
+    (safe : FvSaved (r eight) pixels width height a) :
+    Eq Nat (srLoad (fuMem r m p w width) a eight) (srLoad m a eight) :=
+  let fp := r eight;
+  let u := fuMem r m p w width;
+  safe (Eq Nat (srLoad u a eight) (srLoad m a eight))
+    (fun (clear : FvClear pixels width height a)
+        (apart : forall (off : Nat), Le ib18 off -> Le off ib60 -> BlApart a (ftSlot fp off)) =>
+      bdLocal u m a eight (fun (i : Nat) (hi : Lt i eight) => fuOutside r m p w width (add a i)
+        (apart ib50 decide decide i hi) (apart ib20 decide decide i hi) (apart ib38 decide decide i hi)))
+
+theorem fvOuter (ip r m : SpMap) (pixels width height x row w h : Nat) (cols : Le (add x w) width)
+    (rows : Le (add row h) height) : forall (chain : NList), FvOuter ip (r eight) pixels width height m chain ->
+    FzOuter ip (r eight) (fhBase pixels width x row) (mul four width) w h
+      (fuMem r m (fhBase pixels width x row) w width) chain :=
+  let fp := r eight;
+  let a := swAdd fp eight;
+  let p := fhBase pixels width x row;
+  let pitch := mul four width;
+  let u := fuMem r m p w width;
+  let P := fun (l : NList) => FvOuter ip fp pixels width height m l -> FzOuter ip fp p pitch w h u l;
+  siListInd P (fun (ok : Truth) => ok) (fun (next : Nat) (tail : NList) (ih : P tail)
+      (outer : FvOuter ip fp pixels width height m (cons next tail)) (Q : Prop)
+      (give : FzSafe fp p pitch w h a -> Eq Nat (srLoad u a eight) (ip next) -> Q) =>
+    outer Q (fun (saved : FvSaved fp pixels width height a) (link : Eq Nat (srLoad m a eight) (ip next)) =>
+      give (fvSafe fp pixels width height x row w h a cols rows saved)
+        (trans Nat (srLoad u a eight) (srLoad m a eight) (ip next) (fvRead r m pixels width height p w a saved) link)))
+
+theorem fvRestore (chain : NList) (world : SpMap) (fp : Nat) (m u : SpMap) (end : SpConfig)
+    (saved : Eq Nat (srLoad u fp eight) (srLoad m fp eight)) (run : FzReturn chain world fp u end) :
+    FzReturn chain world fp m end :=
+  let top := swAdd (swAdd fp eight) eight;
+  fun (Q : Prop) (give : forall (v ram : SpMap), Eq SpConfig end (feEnd chain v ram world) ->
+      Eq Nat (v zero) zero -> Eq Nat (v eight) (srLoad m fp eight) -> Eq Nat (v seven) top -> Q) =>
+    run Q (fun (v ram : SpMap) (eq : Eq SpConfig end (feEnd chain v ram world))
+        (ok : Eq Nat (v zero) zero) (rbp : Eq Nat (v eight) (srLoad u fp eight)) =>
+      give v ram eq ok (trans Nat (v eight) (srLoad u fp eight) (srLoad m fp eight) rbp saved))

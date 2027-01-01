@@ -1,0 +1,117 @@
+import RenderModel
+import SurfaceModel
+import PixelMemory
+import PublishSpec
+import PixelRam
+import AccessRoom
+
+# A nonempty run of n+1 adjacent pixels. The exclusive end is computed
+# with natural numbers, independently of the word-valued loop cursor.
+def frAt (p i : Nat) : Nat := add p (mul four i)
+def frFold (c : Nat) : Nat -> Nat -> SpMap -> SpMap :=
+  natRec (fun (i : Nat) => Nat -> SpMap -> SpMap) (fun (p : Nat) (m : SpMap) => m)
+    (fun (i : Nat) (tail : Nat -> SpMap -> SpMap) (p : Nat) (m : SpMap) => tail (add p four) (pxPut p c m))
+
+theorem frNext (p i : Nat) : Eq Nat (frAt p (succ i)) (frAt (add p four) i) :=
+  eq_trans (eq_congr (add p) (add_comm (mul four i) four)) (eq_symm (add_assoc p four (mul four i)))
+
+theorem frLive (p n : Nat) : Lt p (frAt p (succ n)) :=
+  let a := frAt p n;
+  le_trans (succ p) (succ a) (add a four) (le_add_r p (mul four n)) (le_add_r a three)
+
+theorem frFit (x y : Nat) (before : Lt x y) (fit : Lt y swBase) : Lt x swBase :=
+  le_trans (succ x) (succ y) swBase (lt_le x y before) fit
+
+# Interpret the real brFill_fill cut, with an arbitrary backedge family.
+# Only the two outer exits accept. Both observe the same RAM before the
+# next row or procedure epilogue. All other jumps, calls and returns fail.
+def FrFill : Type1 := Av -> Av -> Av -> Av -> Av -> Av -> Av -> Av -> PxMem -> Prop
+def frDone (out : SpMap) (s : PxMem) : Prop := Eq SpMap (s Nat) out
+def frBody (out : SpMap) (fill : FrFill) : FrFill :=
+  let reject := fun (s : PxMem) => FFalse;
+  let ret := fun (x : Av) => reject;
+  let pixel := fun (x y z : Av) (k : Av -> PxMem -> Prop) => reject;
+  let skip := fun (a b c d e f g : Av) => reject;
+  let line := fun (a b c d e f : Av) => frDone out;
+  let test := fun (cond : Av -> Av -> Prop) (x y : Av) (t f : PxMem -> Prop) (s : PxMem) =>
+    FChoice (cond x y) (t s) (f s);
+  let read := fun (x y : Av) (k : Av -> PxMem -> Prop) => reject;
+  let forbid := fun (p i v : Av) (k : PxMem -> Prop) => reject;
+  let put := fun (p i v : Av) (k : PxMem -> Prop) (s : PxMem) => k (pxStore four (avOp swAdd p i) v s);
+  ArchBody_brFill_fill Av (PxMem -> Prop) avLit ret (test (FEq Av)) (test pxLt)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) read read read read read read forbid forbid put forbid
+    pixel skip skip line fill (frDone out)
+
+def FrClose (out : SpMap) (fill : FrFill) : Prop :=
+  forall (a b d e f g h i : Av) (s : PxMem), frBody out fill a b d e f g h i s -> fill a b d e f g h i s
+
+def FrSource (y bytes c pitch bottom row p stop : Nat) (m out : SpMap) : Prop :=
+  forall (fill : FrFill), FrClose out fill ->
+    fill (av y) (av bytes) (av c) (av pitch) (av bottom) (av row) (av p) (av stop) (pxMem m)
+
+def FrChoice (fill : FrFill) (y bytes c pitch bottom row next stop : Nat) (s : PxMem) (out : SpMap) : Prop :=
+  let test := Lt (swAdd y one) bottom;
+  let exit := frDone out s;
+  let more := fill (av y) (av bytes) (av c) (av pitch) (av bottom) (av row) (av next) (av stop) s;
+  FChoice (Lt next stop) more (FChoice test exit exit)
+
+theorem frStore (fill : FrFill) (y bytes c pitch bottom row p stop : Nat) (m out : SpMap)
+    (fit : Lt (add p four) swBase)
+    (branch : FrChoice fill y bytes c pitch bottom row (add p four) stop (pxMem (pxPut p c m)) out) :
+    frBody out fill (av y) (av bytes) (av c) (av pitch) (av bottom) (av row) (av p) (av stop) (pxMem m) :=
+  let choice := fun (a x : Nat) => FrChoice fill y bytes c pitch bottom row x stop (pxMem (pxPut a c m)) out;
+  let small := arWord p (frFit p (add p four) (frLive p zero) fit);
+  symm Nat (swAdd p zero) p small (fun (a : Nat) => choice a (swAdd p four))
+    (symm Nat (swAdd p four) (add p four) (arWord (add p four) fit) (choice p) branch)
+
+# Even the final conditional must select its true branch. Both possible
+# row exits have the same memory observation at this boundary.
+theorem frExit (x y : Nat) (P : Prop) (h : P) : FChoice (Lt x y) P P :=
+  lt_or_le x y (FChoice (Lt x y) P P)
+    (fun (lt : Lt x y) => fYes (Lt x y) P P lt h)
+    (fun (le : Le y x) => fNo (Lt x y) P P (fun (lt : Lt x y) => not_lt_le x y lt le) h)
+
+theorem frLast (y bytes c pitch bottom row p : Nat) (m : SpMap) (fit : Lt (add p four) swBase) :
+    FrSource y bytes c pitch bottom row p (add p four) m (pxPut p c m) :=
+  let out := pxPut p c m;
+  let exit := frDone out (pxMem out);
+  let stop := add p four;
+  let test := Lt (swAdd y one) bottom;
+  fun (fill : FrFill) (close : FrClose out fill) =>
+    let more := fill (av y) (av bytes) (av c) (av pitch) (av bottom) (av row) (av stop) (av stop) (pxMem out);
+    let done := fNo (Lt stop stop) more (FChoice test exit exit)
+      (fun (h : Lt stop stop) (X : Prop) => lt_irrefl stop X h) (frExit (swAdd y one) bottom exit (eq_refl out));
+    close (av y) (av bytes) (av c) (av pitch) (av bottom) (av row) (av p) (av stop) (pxMem m)
+      (frStore fill y bytes c pitch bottom row p stop m out fit done)
+
+theorem frMore (y bytes c pitch bottom row p stop : Nat) (m out : SpMap)
+    (fit : Lt stop swBase) (lt : Lt (add p four) stop)
+    (go : FrSource y bytes c pitch bottom row (add p four) stop (pxPut p c m) out) :
+    FrSource y bytes c pitch bottom row p stop m out :=
+  let mid := pxMem (pxPut p c m);
+  let exit := frDone out mid;
+  let test := Lt (swAdd y one) bottom;
+  fun (fill : FrFill) (close : FrClose out fill) =>
+    let more := fill (av y) (av bytes) (av c) (av pitch) (av bottom) (av row) (av (add p four)) (av stop) mid;
+    let next := fYes (Lt (add p four) stop) more (FChoice test exit exit) lt (go fill close);
+    close (av y) (av bytes) (av c) (av pitch) (av bottom) (av row) (av p) (av stop) (pxMem m)
+      (frStore fill y bytes c pitch bottom row p stop m out (frFit (add p four) stop lt fit) next)
+
+theorem frSource (y bytes c pitch bottom row : Nat) : forall (n p : Nat) (m : SpMap),
+    Lt (frAt p (succ n)) swBase ->
+    FrSource y bytes c pitch bottom row p (frAt p (succ n)) m (frFold c (succ n) p m) :=
+  let source := FrSource y bytes c pitch bottom row;
+  let P := fun (n : Nat) => forall (p : Nat) (m : SpMap), Lt (frAt p (succ n)) swBase ->
+    source p (frAt p (succ n)) m (frFold c (succ n) p m);
+  natInd P (fun (p : Nat) (m : SpMap) => frLast y bytes c pitch bottom row p m)
+    (fun (n : Nat) (ih : P n) (p : Nat) (m : SpMap) (fit : Lt (frAt p (succ (succ n))) swBase) =>
+      let x := add p four;
+      let end := frAt p (succ (succ n));
+      let next := frAt x (succ n);
+      let same := frNext p (succ n);
+      let out := frFold c (succ n) x (pxPut p c m);
+      let go := ih x (pxPut p c m) (same (fun (t : Nat) => Lt t swBase) fit);
+      frMore y bytes c pitch bottom row p end m out fit
+        (symm Nat end next same (Lt x) (frLive x n))
+        (symm Nat end next same (fun (t : Nat) => source x t (pxPut p c m) out) go))

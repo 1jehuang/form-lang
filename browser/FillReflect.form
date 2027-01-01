@@ -1,0 +1,140 @@
+import FillGrid
+
+# A single interpretation for both reflected cuts. Only store32, the two
+# backedges and the done cut are admitted here. In particular a return, a
+# call, a read or a jump back to clipping is not a way to finish this run.
+def FyLine : Type1 := Av -> Av -> Av -> Av -> Av -> Av -> PxMem -> Prop
+def FyLinks (A : Type1) : Type1 :=
+  (Av -> Av -> Av -> (Av -> PxMem -> Prop) -> PxMem -> Prop) ->
+    (Av -> FyLine) -> (Av -> FyLine) -> FyLine -> FrFill -> (PxMem -> Prop) -> A
+
+def fyPart (out : SpMap) (line : FyLine) (fill : FrFill) (A : Type1)
+    (body : FHooks Av PxMem (FyLinks A)) : A :=
+  let reject := fun (s : PxMem) => FFalse;
+  let ret := fun (x : Av) => reject;
+  let pixel := fun (x y z : Av) (k : Av -> PxMem -> Prop) => reject;
+  let skip := fun (a b c d e f g : Av) => reject;
+  let test := fun (cond : Av -> Av -> Prop) (x y : Av) (t f : PxMem -> Prop) (s : PxMem) =>
+    FChoice (cond x y) (t s) (f s);
+  let read := fun (x y : Av) (k : Av -> PxMem -> Prop) => reject;
+  let forbid := fun (p i v : Av) (k : PxMem -> Prop) => reject;
+  let put := fun (p i v : Av) (k : PxMem -> Prop) (s : PxMem) => k (pxStore four (avOp swAdd p i) v s);
+  body avLit ret (test (FEq Av)) (test pxLt)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) read read read read read read forbid forbid put forbid
+    pixel skip skip line fill (frDone out)
+
+def FyEnter (out : SpMap) (line : FyLine) (fill : FrFill) : Prop :=
+  let step := fyPart out line fill FyLine (ArchBody_brFill_line Av (PxMem -> Prop));
+  forall (a b c d e f : Av) (s : PxMem), step a b c d e f s -> line a b c d e f s
+
+def FyWrite (out : SpMap) (line : FyLine) (fill : FrFill) : Prop :=
+  let step := fyPart out line fill FrFill (ArchBody_brFill_fill Av (PxMem -> Prop));
+  forall (a b c d e f g h : Av) (s : PxMem), step a b c d e f g h s -> fill a b c d e f g h s
+
+def fyStart (line : FyLine) (y p w bottom c pitch : Nat) (m : SpMap) : Prop :=
+  line (av y) (av (mul four w)) (av c) (av pitch) (av bottom) (av p) (pxMem m)
+
+# Least simultaneous closure. Neither cut is assumed to execute. The line
+# predicate must hold in every pair closed under these two reflected steps.
+def FySource (y p w h c pitch : Nat) (m out : SpMap) : Prop :=
+  forall (line : FyLine) (fill : FrFill), FyEnter out line fill -> FyWrite out line fill ->
+    fyStart line y p w (add y h) c pitch m
+
+# Consume one nonempty row with an arbitrary continuation. Only the exact
+# exclusive endpoint can use it, and it receives the full updated byte map.
+theorem fyPixels (c : Nat) (step : Nat -> Nat -> SpMap -> Prop) (after : SpMap -> Prop)
+    (write : forall (p stop : Nat) (m : SpMap), Lt (add p four) swBase ->
+      FChoice (Lt (add p four) stop) (step (add p four) stop (pxPut p c m)) (after (pxPut p c m)) ->
+      step p stop m) :
+    forall (n p : Nat) (m : SpMap), Lt (frAt p (succ n)) swBase ->
+      after (frFold c (succ n) p m) -> step p (frAt p (succ n)) m :=
+  let P := fun (n : Nat) => forall (p : Nat) (m : SpMap), Lt (frAt p (succ n)) swBase ->
+    after (frFold c (succ n) p m) -> step p (frAt p (succ n)) m;
+  natInd P
+    (fun (p : Nat) (m : SpMap) (fit : Lt (add p four) swBase) (end : after (pxPut p c m)) =>
+      let stop := add p four;
+      let mid := pxPut p c m;
+      write p stop m fit (fNo (Lt stop stop) (step stop stop mid) (after mid)
+        (fun (lt : Lt stop stop) (X : Prop) => lt_irrefl stop X lt) end))
+    (fun (n : Nat) (ih : P n) (p : Nat) (m : SpMap) (fit : Lt (frAt p (succ (succ n))) swBase)
+        (end : after (frFold c (succ (succ n)) p m)) =>
+      let x := add p four;
+      let mid := pxPut p c m;
+      let stop := frAt p (succ (succ n));
+      let next := frAt x (succ n);
+      let same := frNext p (succ n);
+      let lt := symm Nat stop next same (Lt x) (frLive x n);
+      let tail := ih x mid (same (fun (t : Nat) => Lt t swBase) fit) end;
+      write p stop m (frFit x stop lt fit) (fYes (Lt x stop) (step x stop mid) (after mid) lt
+        (symm Nat stop next same (fun (t : Nat) => step x t mid) tail)))
+
+# At the last pixel the row base advances by pitch, not the clipped byte
+# width. The extra addition on the last row need not be nonwrapping.
+def FyAfter (line : FyLine) (out : SpMap) (j p w bottom c pitch : Nat) (m : SpMap) : Prop :=
+  FChoice (Lt j bottom) (fyStart line j (swAdd p pitch) w bottom c pitch m) (Eq SpMap m out)
+
+theorem fyPaint (line : FyLine) (fill : FrFill) (out : SpMap)
+    (enter : FyEnter out line fill) (write : FyWrite out line fill)
+    (y p n bottom c pitch : Nat) (m : SpMap)
+    (vertical : Lt (succ y) swBase) (fit : Lt (frAt p (succ n)) swBase)
+    (resume : FyAfter line out (succ y) p (succ n) bottom c pitch (frFold c (succ n) p m)) :
+    fyStart line y p (succ n) bottom c pitch m :=
+  let w := succ n;
+  let bytes := mul four w;
+  let inner := fill (av y) (av bytes) (av c) (av pitch) (av bottom) (av p);
+  let step := fun (a stop : Nat) (ram : SpMap) => inner (av a) (av stop) (pxMem ram);
+  let after := FyAfter line out (swAdd y one) p w bottom c pitch;
+  let store := fun (a stop : Nat) (ram : SpMap) (room : Lt (add a four) swBase)
+      (branch : FChoice (Lt (add a four) stop) (step (add a four) stop (pxPut a c ram)) (after (pxPut a c ram))) =>
+    let choice := fun (z q : Nat) =>
+      let mid := pxPut z c ram;
+      FChoice (Lt q stop) (step q stop mid) (after mid);
+    let small := arWord a (frFit a (add a four) (frLive a zero) room);
+    write (av y) (av bytes) (av c) (av pitch) (av bottom) (av p) (av a) (av stop) (pxMem ram)
+      (symm Nat (swAdd a zero) a small (fun (z : Nat) => choice z (swAdd a four))
+        (symm Nat (swAdd a four) (add a four) (arWord (add a four) room) (choice a) branch));
+  let run := fyPixels c step after store n p m fit
+    (symm Nat (swAdd y one) (succ y) (arWord (succ y) vertical)
+      (fun (j : Nat) => FyAfter line out j p w bottom c pitch (frFold c w p m)) resume);
+  enter (av y) (av bytes) (av c) (av pitch) (av bottom) (av p) (pxMem m)
+    (symm Nat (swAdd p bytes) (frAt p w) (arWord (frAt p w) fit) (fun (t : Nat) => step p t m) run)
+
+# Induct on the remaining nonempty height. The next line receives the
+# original bottom, an incremented y and exactly the previous row's output.
+theorem fySource (y p n h c pitch : Nat) (m : SpMap)
+    (vertical : Lt (add y (succ h)) swBase) (fit : FyFit p (succ n) pitch (succ h)) :
+    FySource y p (succ n) (succ h) c pitch m (fyGrid c (succ n) pitch (succ h) p m) :=
+  let w := succ n;
+  let grid := fyGrid c w pitch;
+  let P := fun (k : Nat) => forall (i a : Nat) (ram : SpMap),
+    Lt (add i (succ k)) swBase -> FyFit a w pitch (succ k) ->
+    FySource i a w (succ k) c pitch ram (grid (succ k) a ram);
+  natInd P
+    (fun (i a : Nat) (ram : SpMap) (v : Lt (succ i) swBase) (ok : FyFit a w pitch one)
+        (line : FyLine) (fill : FrFill) =>
+      let out := frFold c w a ram;
+      let j := succ i;
+      let more := fyStart line j (swAdd a pitch) w j c pitch out;
+      fun (enter : FyEnter out line fill) (write : FyWrite out line fill) =>
+        fyPaint line fill out enter write i a n j c pitch ram v (ok zero (le_zero zero))
+          (fNo (Lt j j) more (Eq SpMap out out) (fun (lt : Lt j j) (X : Prop) => lt_irrefl j X lt) (eq_refl out)))
+    (fun (k : Nat) (ih : P k) (i a : Nat) (ram : SpMap)
+        (v : Lt (add i (succ (succ k))) swBase) (ok : FyFit a w pitch (succ (succ k)))
+        (line : FyLine) (fill : FrFill) =>
+      let j := succ i;
+      let base := add a pitch;
+      let bottom := add i (succ (succ k));
+      let mid := frFold c w a ram;
+      let out := grid (succ k) base mid;
+      let live := le_add_r i k;
+      let same := succ_add (succ k) i;
+      let small := symm Nat (add j (succ k)) bottom same (fun (t : Nat) => Lt t swBase) v;
+      let tail := ih j base mid small (fyFit a w pitch (succ k) ok);
+      let next := fun (q b : Nat) => fyStart line j q w b c pitch mid;
+      fun (enter : FyEnter out line fill) (write : FyWrite out line fill) =>
+        let go := same (next base) (tail line fill enter write);
+        fyPaint line fill out enter write i a n bottom c pitch ram (frFit j bottom live v) (ok zero (le_zero (succ k)))
+          (fYes (Lt j bottom) (next (swAdd a pitch) bottom) (Eq SpMap mid out) live
+            (symm Nat (swAdd a pitch) base (fyPitch a n pitch k ok) (fun (q : Nat) => next q bottom) go)))
+    h y p m vertical fit

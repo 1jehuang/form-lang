@@ -1,0 +1,125 @@
+import FillGrid
+import FillLine
+import FillNext
+import FillRun
+import FillChannels
+
+# Physical conditions at site 81. The bound includes the saved RBP and
+# every eight-byte home through the stop spill, but no output conditions.
+def ftSlot (fp off : Nat) : Nat := swSub fp off
+def FtLayout (fp : Nat) : Prop := forall (i j : Nat), Le (add i eight) j -> Le j ib60 ->
+  BlApart (ftSlot fp i) (ftSlot fp j)
+def FtRow (fp p w : Nat) : Prop := forall (i : Nat), Lt i w -> forall (off : Nat), Le off ib60 ->
+  BlNarrow (ftSlot fp off) (frAt p i)
+def FtSpace (fp p w pitch h : Nat) : Prop := forall (j : Nat), Lt j h -> FtRow fp (fyRow p pitch j) w
+
+# Only y, row, cursor and stop are private writes in both loops together.
+def FtOutside (fp q : Nat) : Prop := forall (Q : Prop),
+  (SrOutside q (ftSlot fp ib18) eight -> SrOutside q (ftSlot fp ib50) eight ->
+   SrOutside q (ftSlot fp ib58) eight -> SrOutside q (ftSlot fp ib60) eight -> Q) -> Q
+def FtAgree (fp : Nat) (u src : SpMap) : Prop := forall (q : Nat), FtOutside fp q -> Eq Nat (u q) (src q)
+def ftWord (fp : Nat) (u : SpMap) (off v : Nat) : Prop := Eq Nat (srLoad u (ftSlot fp off) eight) v
+
+structure FtState (fp : Nat) (u src : SpMap) (y p w c pitch bottom : Nat) : Prop where
+  bytes : BlBytes u;
+  agree : FtAgree fp u src;
+  line : ftWord fp u ib18 y;
+  row : ftWord fp u ib50 p;
+  width : ftWord fp u ib20 (mul four w);
+  ink : ftWord fp u ib30 c;
+  stride : ftWord fp u ib38 pitch;
+  limit : ftWord fp u ib40 bottom
+
+theorem ftSpace (fp p w pitch h : Nat) (space : FtSpace fp p w pitch (succ h)) :
+    FtSpace fp (add p pitch) w pitch h :=
+  fun (j : Nat) (lt : Lt j h) => fyShift p pitch j (fun (a : Nat) => FtRow fp a w) (space (succ j) lt)
+
+theorem ftCells (r : SpMap) (p w : Nat) (space : FtRow (r eight) p w) : FmSpace r p w :=
+  fun (i : Nat) (hi : Lt i w) =>
+    let clear := space i hi;
+    FmCell_mk r (frAt p i) (clear ib58 decide) (clear ib30 decide) (clear ib60 decide)
+
+# Agreement at one byte is a congruence for a whole row of stores. No
+# function extensionality, no fresh RAM at successive loop entries.
+theorem ftPoint (c q : Nat) : forall (w p : Nat) (m src : SpMap), Eq Nat (m q) (src q) ->
+    Eq Nat (frFold c w p m q) (frFold c w p src q) :=
+  let P := fun (k : Nat) => forall (p : Nat) (m src : SpMap), Eq Nat (m q) (src q) ->
+    Eq Nat (frFold c k p m q) (frFold c k p src q);
+  natInd P (fun (p : Nat) (m src : SpMap) (same : Eq Nat (m q) (src q)) => same)
+    (fun (k : Nat) (ih : P k) (p : Nat) (m src : SpMap) (same : Eq Nat (m q) (src q)) =>
+      ih (add p four) (pxPut p c m) (pxPut p c src) (blPoint m src q p c same four))
+
+# Recover a whole live word across the two setup stores and every actual
+# iteration. The pixel writes are discharged by the entry footprint.
+theorem ftHome (r m u : SpMap) (p w c : Nat) (layout : FtLayout (r eight)) (space : FtRow (r eight) p w)
+    (loop : FmAgree r u (frFold c w p (fiMem r m p (mul four w))))
+    (off : Nat) (small : Le off ib50) (v : Nat) (prior : ftWord (r eight) m off v) :
+    ftWord (r eight) u off v :=
+  let a := ftSlot (r eight) off;
+  let bytes := mul four w;
+  let start := fiMem r m p bytes;
+  let out := frFold c w p start;
+  let bound := le_trans off ib50 ib60 small decide;
+  let shift := add_le_add_r off ib50 small eight;
+  let cursor := layout off ib58 shift decide;
+  let stop := layout off ib60 (le_trans (add off eight) ib58 ib60 shift decide) decide;
+  trans Nat (srLoad u a eight) (srLoad start a eight) v
+    (bdLocal u start a eight (fun (j : Nat) (hj : Lt j eight) =>
+      let q := add a j;
+      trans Nat (u q) (out q) (start q) (loop q (cursor j hj))
+        (fcOutside p w c start q (fun (i : Nat) (hi : Lt i w) => space i hi off bound j hj))))
+    (fiHome r m p bytes a v cursor stop prior)
+
+# Re-establish the site-81 reads at site 98. The source map has no spills
+# at all. The machine map still contains all previous private writes.
+theorem ftAfterPixels (r m src u : SpMap) (y p w c pitch bottom : Nat)
+    (layout : FtLayout (r eight)) (space : FtRow (r eight) p w)
+    (state : FtState (r eight) m src y p w c pitch bottom) (bounded : BlBytes u)
+    (loop : FmAgree r u (frFold c w p (fiMem r m p (mul four w)))) :
+    FtState (r eight) u (frFold c w p src) y p w c pitch bottom :=
+  let fp := r eight;
+  let bytes := mul four w;
+  let ram := fiMem r m p bytes;
+  let same := FtState_agree fp m src y p w c pitch bottom state;
+  let agree := fun (q : Nat) (safe : FtOutside fp q) =>
+    let get := fun (a : Nat) => SrOutside q (ftSlot fp a) eight;
+    safe (Eq Nat (u q) (frFold c w p src q))
+      (fun (a : get ib18) (b : get ib50) (d : get ib58) (e : get ib60) =>
+        trans Nat (u q) (frFold c w p ram q) (frFold c w p src q) (loop q d)
+          (ftPoint c q w p ram src (trans Nat (ram q) (m q) (src q)
+            (fiOutside r m p bytes q d e) (same q safe))));
+  let home := ftHome r m u p w c layout space loop;
+  FtState_mk fp u (frFold c w p src) y p w c pitch bottom bounded agree
+    (home ib18 decide y (FtState_line fp m src y p w c pitch bottom state))
+    (home ib50 decide p (FtState_row fp m src y p w c pitch bottom state))
+    (home ib20 decide bytes (FtState_width fp m src y p w c pitch bottom state))
+    (home ib30 decide c (FtState_ink fp m src y p w c pitch bottom state))
+    (home ib38 decide pitch (FtState_stride fp m src y p w c pitch bottom state))
+    (home ib40 decide bottom (FtState_limit fp m src y p w c pitch bottom state))
+
+# The last row addition may wrap. Non-final additions are proved exact
+# separately, from the next row's valid exclusive end (fyPitch).
+theorem ftAfterJump (r u src : SpMap) (y p w c pitch bottom : Nat)
+    (layout : FtLayout (r eight)) (state : FtState (r eight) u src y p w c pitch bottom)
+    (fit : Lt (succ y) swBase) :
+    FtState (r eight) (fnMem r u y p pitch) src (succ y) (swAdd p pitch) w c pitch bottom :=
+  let fp := r eight;
+  let out := fnMem r u y p pitch;
+  let bytes := FtState_bytes fp u src y p w c pitch bottom state;
+  let bounded := blByteStore (srStore u (fnY r) eight (succ y))
+    (blByteStore u bytes (fnY r) eight (succ y)) (fnRow r) eight (swAdd p pitch);
+  let same := FtState_agree fp u src y p w c pitch bottom state;
+  let agree := fun (q : Nat) (safe : FtOutside fp q) =>
+    let get := fun (a : Nat) => SrOutside q (ftSlot fp a) eight;
+    safe (Eq Nat (out q) (src q)) (fun (a : get ib18) (b : get ib50) (d : get ib58) (e : get ib60) =>
+      trans Nat (out q) (u q) (src q) (fnFrame r u y p pitch q a b) (same q safe));
+  let keep := fun (off v : Nat) (lo : Le ib20 off) (hi : Le (add off eight) ib50) =>
+    let a := ftSlot fp off;
+    let small := le_trans off ib50 ib60 (le_trans off (add off eight) ib50 (le_add_r off eight) hi) decide;
+    fnMiss r u y p pitch a v (fiReverse (fnY r) a (layout ib18 off lo small)) (layout off ib50 hi decide);
+  FtState_mk fp out src (succ y) (swAdd p pitch) w c pitch bottom bounded agree
+    (fnReadY r u y p pitch (layout ib18 ib50 decide decide) fit) (fnReadRow r u y p pitch)
+    (keep ib20 (mul four w) decide decide (FtState_width fp u src y p w c pitch bottom state))
+    (keep ib30 c decide decide (FtState_ink fp u src y p w c pitch bottom state))
+    (keep ib38 pitch decide decide (FtState_stride fp u src y p w c pitch bottom state))
+    (keep ib40 bottom decide decide (FtState_limit fp u src y p w c pitch bottom state))

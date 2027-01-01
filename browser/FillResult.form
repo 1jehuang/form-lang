@@ -1,0 +1,55 @@
+import FillRectangle
+import FillLoaded
+import FillObserve
+import FillReflect
+
+# Export observations of the actual register machine, not just of the
+# specification fold. The sole exclusions are the four written homes.
+def FzPixels (p pitch w h c : Nat) (u : SpMap) : Prop :=
+  forall (i j : Nat), Lt i w -> Lt j h -> forall (Q : Prop), PxChannels u (fyAt p pitch i j) c Q -> Q
+def FzFrame (fp p pitch w h : Nat) (m u : SpMap) : Prop := forall (q : Nat), FtOutside fp q ->
+  (forall (j : Nat), Lt j h -> SrOutside q (fyRow p pitch j) (mul four w)) -> Eq Nat (u q) (m q)
+
+theorem fzOutside (fp p pitch w h i j : Nat) (space : FtSpace fp p w pitch h)
+    (x : Lt i w) (y : Lt j h) (d : Nat) (byte : Lt d four) : FtOutside fp (add (fyAt p pitch i j) d) :=
+  let a := fyAt p pitch i j;
+  let clear := fun (off : Nat) (small : Le off ib60) => fgAway (ftSlot fp off) a d (space j y i x off small) byte;
+  let miss := fun (off : Nat) => SrOutside (add a d) (ftSlot fp off) eight;
+  fun (Q : Prop) (give : miss ib18 -> miss ib50 -> miss ib58 -> miss ib60 -> Q) =>
+    give (clear ib18 decide) (clear ib50 decide) (clear ib58 decide) (clear ib60 decide)
+
+theorem fzChannels (u out : SpMap) (a c : Nat) (agree : bdAgree u out a four)
+    (pixel : forall (Q : Prop), PxChannels out a c Q -> Q) : forall (Q : Prop), PxChannels u a c Q -> Q :=
+  let byte := fun (d : Nat) (hd : Lt d four) (v : Nat) =>
+    @eq_trans Nat (u (add a d)) (out (add a d)) v (agree d hd);
+  fun (Q : Prop) (give : PxChannels u a c Q) => pixel Q
+    (fun (r g b : Nat) (hr : Below r n256) (hg : Below g n256) (hb : Below b n256)
+      (packed : Eq Nat c (add (mul n256 (add (mul n256 r) g)) b))
+      (blue : Eq Nat (out a) b) (green : Eq Nat (out (add a one)) g)
+      (red : Eq Nat (out (add a two)) r) (clear : Eq Nat (out (add a three)) zero) =>
+      give r g b hr hg hb packed (byte zero decide b blue) (byte one decide g green)
+        (byte two decide r red) (byte three decide zero clear))
+
+structure FzResult (fp y p w h c pitch : Nat) (m u : SpMap) : Prop where
+  source : FySource y p w h c pitch m (fyGrid c w pitch h p m);
+  bytes : BlBytes u;
+  effect : FtAgree fp u (fyGrid c w pitch h p m);
+  pixels : FzPixels p pitch w h c u;
+  frame : FzFrame fp p pitch w h m u
+
+theorem fzResult (fp y p n h c pitch : Nat) (m u : SpMap) (vertical : Lt (add y (succ h)) swBase)
+    (fit : FyFit p (succ n) pitch (succ h)) (space : FtSpace fp p (succ n) pitch (succ h))
+    (rgb : PxRGB c) (stride : Le (mul four (succ n)) pitch) (bytes : BlBytes u)
+    (agree : FtAgree fp u (fyGrid c (succ n) pitch (succ h) p m)) :
+    FzResult fp y p (succ n) (succ h) c pitch m u :=
+  let w := succ n;
+  let k := succ h;
+  let out := fyGrid c w pitch k p m;
+  let pixels := fun (i j : Nat) (x : Lt i w) (v : Lt j k) =>
+    let a := fyAt p pitch i j;
+    fzChannels u out a c (fun (d : Nat) (small : Lt d four) =>
+      agree (add a d) (fzOutside fp p pitch w k i j space x v d small)) (fyPixel p pitch w k c i j m rgb stride x v);
+  let frame := fun (q : Nat) (clear : FtOutside fp q)
+      (away : forall (j : Nat), Lt j k -> SrOutside q (fyRow p pitch j) (mul four w)) =>
+    trans Nat (u q) (out q) (m q) (agree q clear) (fyOutside p pitch w k c q m away);
+  FzResult_mk fp y p w k c pitch m u (fySource y p n h c pitch m vertical fit) bytes agree pixels frame

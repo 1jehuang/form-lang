@@ -1,0 +1,68 @@
+import FillSource
+
+# Bytes outside the whole row survive every constituent store, including
+# the zero-length case. frNext rebases the tail's offsets at the next pixel.
+theorem fcOutside (p n c : Nat) (m : SpMap) (q : Nat)
+    (away : forall (i : Nat), Lt i n -> SrOutside q (frAt p i) four) :
+    Eq Nat (frFold c n p m q) (m q) :=
+  let skips := fun (a k : Nat) => forall (i : Nat), Lt i k -> SrOutside q (frAt a i) four;
+  let P := fun (k : Nat) => forall (a : Nat) (s : SpMap), skips a k -> Eq Nat (frFold c k a s q) (s q);
+  natInd P (fun (a : Nat) (s : SpMap) (h : skips a zero) => eq_refl (s q))
+    (fun (k : Nat) (ih : P k) (a : Nat) (s : SpMap) (h : skips a (succ k)) =>
+      @eq_trans Nat (frFold c (succ k) a s q) (pxPut a c s q) (s q)
+        (ih (add a four) (pxPut a c s) (fun (i : Nat) (lt : Lt i k) =>
+          frNext a i (fun (x : Nat) => SrOutside q x four) (h (succ i) lt)))
+        (srStore_outside s q four a c (h zero (le_zero k)))) n p m away
+
+# Store addresses are natural numbers. A byte strictly before the base
+# cannot coincide with any nonnegative offset into the store.
+theorem fcBefore (q a : Nat) (lt : Lt q a) : SrOutside q a four :=
+  fun (i : Nat) (hi : Lt i four) =>
+    pxMiss (fun (x : Nat) => x) (add a i) q (fun (e : Eq Nat (add a i) q) =>
+      not_lt_le q a lt (e (Le a) (le_add_r a i)))
+
+theorem fcHeadAgree (p n c : Nat) (m : SpMap) :
+    bdAgree (frFold c (succ n) p m) (pxPut p c m) p four :=
+  let next := add p four;
+  fun (j : Nat) (hj : Lt j four) =>
+    fcOutside next n c (pxPut p c m) (add p j) (fun (i : Nat) (hi : Lt i n) =>
+      fcBefore (add p j) (frAt next i) (le_trans (succ (add p j)) next (frAt next i)
+        (add_le_add_l (succ j) four p hj) (le_add_r next (mul four i))))
+
+# Transfer pxBGR0's four raw bytes through the tail and then through the
+# observer's agreement. The channel witnesses all come from the store.
+theorem fcHead (p n c : Nat) (m u : SpMap) (ink : PxRGB c)
+    (agree : bdAgree u (frFold c (succ n) p m) p four) :
+    forall (Q : Prop), PxChannels u p c Q -> Q :=
+  let put := pxPut p c m;
+  let out := frFold c (succ n) p m;
+  let byte := fun (j : Nat) (hj : Lt j four) (v : Nat) =>
+    let q := add p j;
+    @eq_trans Nat (u q) (put q) v
+      (@eq_trans Nat (u q) (out q) (put q) (agree j hj) (fcHeadAgree p n c m j hj));
+  fun (Q : Prop) (use : PxChannels u p c Q) => pxBGR0 p c m ink Q
+    (fun (r g b : Nat) (hr : Below r n256) (hg : Below g n256) (hb : Below b n256)
+        (rgb : Eq Nat c (add (mul n256 (add (mul n256 r) g)) b))
+        (blue : Eq Nat (put p) b) (green : Eq Nat (put (add p one)) g)
+        (red : Eq Nat (put (add p two)) r) (clear : Eq Nat (put (add p three)) zero) =>
+      use r g b hr hg hb rgb (byte zero holds_yes b blue) (byte one holds_yes g green)
+        (byte two holds_yes r red) (byte three holds_yes zero clear))
+
+# Peel the stores strictly before the requested pixel. Rebase the same
+# four-byte observation along frNext at each step, never the entire map.
+theorem fcPixel (p n c : Nat) (m u : SpMap) (ink : PxRGB c) (i : Nat) (inside : Lt i n)
+    (agree : bdAgree u (frFold c n p m) (frAt p i) four) :
+    forall (Q : Prop), PxChannels u (frAt p i) c Q -> Q :=
+  let observe := fun (a : Nat) (out : SpMap) => bdAgree u out a four ->
+    forall (Q : Prop), PxChannels u a c Q -> Q;
+  let P := fun (k : Nat) => forall (a : Nat) (s : SpMap) (j : Nat), Lt j k ->
+    observe (frAt a j) (frFold c k a s);
+  natInd P (fun (a : Nat) (s : SpMap) (j : Nat) => not_succ_le_zero j (observe (frAt a j) s))
+    (fun (k : Nat) (ih : P k) (a : Nat) (s : SpMap) (j : Nat) =>
+      let next := add a four;
+      let out := frFold c (succ k) a s;
+      nat_cases j (fun (t : Nat) => Lt t (succ k) -> observe (frAt a t) out)
+        (fun (lt : Lt zero (succ k)) => fcHead a k c s u ink)
+        (fun (t : Nat) (lt : Lt (succ t) (succ k)) =>
+          symm Nat (frAt a (succ t)) (frAt next t) (frNext a t) (fun (x : Nat) => observe x out)
+            (ih next (pxPut a c s) t lt))) n p m i inside agree

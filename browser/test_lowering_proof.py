@@ -34,8 +34,14 @@ class LoweringProofTest(unittest.TestCase):
         cls.proofs.mkdir()
         machine.stage(cls.proofs, cls.source)
 
-    def test_checked_publication(self):
+    def test_checked_publication_and_rectangle(self):
         lowering_proof.check(self.proofs, self.source, self.pin, self.procs)
+
+    def check_rectangle(self, source, pin, procs):
+        # Isolate the real failing root in the negative tests. The normal
+        # positive run above must always execute both semantic jobs.
+        profile = lowering_proof._stage(self.proofs, source, pin)
+        lowering_proof._rectangle(self.proofs, source, profile, procs)
 
     def check_changed_term(self, module, goal, old, new):
         # Reapprove the altered proof fixture, so rejection must be a real
@@ -49,10 +55,13 @@ class LoweringProofTest(unittest.TestCase):
         digest = sha256()
         for path in lowering_proof._libraries(source):
             digest.update(path.name.encode('ascii') + b'\0' + path.read_bytes() + b'\0')
-        pin = self.repin_display(source, (source / 'Profile.form').read_bytes())
+        pin = self.repin(source, (source / 'Profile.form').read_bytes())
         with patch.object(lowering_proof, 'PIN', digest.hexdigest()), \
                 self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
-            lowering_proof.check(self.proofs, source, pin, self.procs)
+            if module.startswith('Fill'):
+                self.check_rectangle(source, pin, self.procs)
+            else:
+                lowering_proof.check(self.proofs, source, pin, self.procs)
 
     def test_store_width(self):
         self.check_changed_term('PixelRam', 'pxColor', 'srStore m a four c', 'srStore m a two c')
@@ -105,6 +114,70 @@ class LoweringProofTest(unittest.TestCase):
         self.check_changed_term('RasterGuard', 'rgBranch',
                                 'pick Nat (beq v zero) ib21 ib0c', 'pick Nat (beq v one) ib21 ib0c')
 
+    def test_fill_loaded_operands(self):
+        # Near JE, count load, ink load, both rel8 backedges, pitch load
+        # and return value. First prove the new assembly matches its RX.
+        for j, old, new, goal in (
+                (72, 0x94, 0x9b, 'fkPack'), (84, 0xe0, 0xc8, 'fiPack'),
+                (88, 0xd0, 0xe0, 'flPack'), (97, 0xd7, 0xdb, 'flPack'),
+                (103, 0xc8, 0xc0, 'fnPack'), (109, 0x92, 0x96, 'fnPack'),
+                (110, 0, 1, 'fePack')):
+            with self.subTest(site=j):
+                wrong = self.changed_operand('brFill', j, old, new)
+                machine.verify(lowering_proof._fill_image(self.proofs, wrong))
+                with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
+                    self.check_rectangle(self.source, self.pin, wrong)
+
+    def test_fill_frame_width(self):
+        self.check_changed_term('FillObserve', 'fyOutside',
+                                'SrOutside a (fyRow p pitch j) (mul four w)',
+                                'SrOutside a (fyRow p pitch j) (mul three w)')
+
+    def test_fill_observes_returned_ram(self):
+        self.check_changed_term('FillResume', 'fvResult',
+                                'pixelsAt : FvPixels pixels width x row w h c (gdRam end)',
+                                'pixelsAt : FvPixels pixels width x row w h c m')
+
+    def test_fill_matching_wrong_cuts(self):
+        # Reapprove both source and mathematical flow. Their mutual
+        # agreement cannot replace the independent source execution law.
+        for cut, before, after, old, new, goal in (
+                (b'fill', b'row = row + width', b'row = row + w', b'plus x6 x4', b'plus x6 x2', 'fyPaint'),
+                (b'paint', b'row = call brPixel d x y', b'row = call brPixel d y x',
+                 b'c1 x1 x2 x3', b'c1 x1 x3 x2', 'fwContinue'),
+                (b'done', b'done:\nreturn 0', b'done:\nreturn 1', b'ret (n 0x0)', b'ret (n 0x1)', 'fwDone')):
+            with self.subTest(cut=cut):
+                source = self.work / goal
+                shutil.copytree(self.source, source)
+                raster = source / 'Raster.form'
+                text = raster.read_bytes()
+                body, = re.findall(rb'(?ms)^proc brFill .*?^end\n', text)
+                self.assertEqual(body.count(before), 1)
+                raster.write_bytes(text.replace(body, body.replace(before, after)))
+                profile = (source / 'Profile.form').read_bytes()
+                row, = re.findall(rb'(?m)^cut brFill ' + cut + rb' .*$', profile)
+                self.assertEqual(row.count(old), 1)
+                pin = self.repin(source, profile.replace(row, row.replace(old, new)), b'Raster')
+                with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
+                    self.check_rectangle(source, pin, self.procs)
+
+    def test_fill_inventory(self):
+        with self.assertRaisesRegex(ValueError, 'missing or repeated brFill'):
+            self.check_rectangle(self.source, self.pin, [p for p in self.procs if p.name != 'brFill'])
+        source = self.work / 'fill-inventory'
+        shutil.copytree(self.source, source)
+        profile = (source / 'Profile.form').read_bytes()
+        cut, = re.findall(rb'(?m)^cut brFill line .*\n', profile)
+        for replacement in (b'', cut + cut):
+            pin = self.repin(source, profile.replace(cut, replacement), b'Raster')
+            with self.assertRaisesRegex(ValueError, 'reordered brFill source obligations'):
+                self.check_rectangle(source, pin, self.procs)
+        (source / 'Profile.form').write_bytes(profile)
+        raster = source / 'Raster.form'
+        raster.write_bytes(raster.read_bytes() + b'\n')
+        with self.assertRaisesRegex(ValueError, 'changed Raster'):
+            self.check_rectangle(source, self.pin, self.procs)
+
     def test_raster_failed_continuation(self):
         self.check_changed_term('RasterFailure', 'rzBack',
                                 '(blAtSite tail next (upd r seven', '(blAtSite tail (succ next) (upd r seven')
@@ -150,9 +223,10 @@ class LoweringProofTest(unittest.TestCase):
             lowering_proof.check(self.proofs, self.source, self.pin,
                                  [p for p in self.procs if p.name != 'rfRaster'])
 
-    def repin_display(self, source, text):
-        text = re.sub(rb'(?m)^module Display [0-9a-f]{64}$',
-                      b'module Display ' + build.proof_sources.closure(source, 'Display'), text)
+    def repin(self, source, text, module=b'Display'):
+        prefix = b'module ' + module + b' '
+        text = re.sub(rb'(?m)^' + prefix + rb'[0-9a-f]{64}$',
+                      prefix + build.proof_sources.closure(source, module.decode('ascii')), text)
         (source / 'Profile.form').write_bytes(text)
         return '2:' + sha256(text).hexdigest() + ':' + self.pin.split(':', 2)[2]
 
@@ -165,7 +239,7 @@ class LoweringProofTest(unittest.TestCase):
         text = spec.read_bytes()
         self.assertEqual(text.count(b'0x1c'), 1)
         spec.write_bytes(text.replace(b'0x1c', b'0x18'))
-        pin = self.repin_display(source, (source / 'Profile.form').read_bytes())
+        pin = self.repin(source, (source / 'Profile.form').read_bytes())
         with self.assertRaisesRegex(ValueError, 'declaration blEffect failed type checking'):
             lowering_proof.check(self.proofs, source, pin, self.procs)
 
@@ -183,7 +257,7 @@ class LoweringProofTest(unittest.TestCase):
         flow, = re.findall(rb'(?m)^flow rfPublish : .*$', text)
         self.assertEqual(flow.count(b'ret (n 0x1)'), 1)
         text = text.replace(flow, flow.replace(b'ret (n 0x1)', b'ret (n 0x2)'))
-        pin = self.repin_display(source, text)
+        pin = self.repin(source, text)
         with self.assertRaisesRegex(ValueError, 'declaration blDone failed type checking'):
             lowering_proof.check(self.proofs, source, pin, self.procs)
 

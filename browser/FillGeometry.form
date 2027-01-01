@@ -1,0 +1,100 @@
+import FillObserve
+
+# Natural projection of the packed address. The row coordinate is already
+# relative to the viewport, and the pitch uses the full surface width.
+def fhBase (pixels width x row : Nat) : Nat := add pixels (mul four (add x (mul width row)))
+
+theorem fhScale (width : Nat) : forall (j : Nat),
+    Eq Nat (mul (mul four width) j) (mul four (mul width j)) :=
+  let pitch := mul four width;
+  natInd (fun (j : Nat) => Eq Nat (mul pitch j) (mul four (mul width j))) (eq_refl zero)
+    (fun (j : Nat) (ih : Eq Nat (mul pitch j) (mul four (mul width j))) =>
+      eq_trans (add_eq2 (mul pitch j) (mul four (mul width j)) pitch pitch ih (eq_refl pitch))
+        (eq_symm (mul_add_r four (mul width j) width)))
+
+# Valid also at i = w, the exclusive end compared by the horizontal loop.
+theorem fhAt (pixels width x row i j : Nat) :
+    Eq Nat (fyAt (fhBase pixels width x row) (mul four width) i j)
+      (fhBase pixels width (add x i) (add row j)) :=
+  let a := mul width row;
+  let b := mul width j;
+  let p := fhBase pixels width x row;
+  let delta := eq_trans (add_eq2 (mul (mul four width) j) (mul four b) (mul four i) (mul four i)
+      (fhScale width j) (eq_refl (mul four i)))
+    (eq_trans (add_comm (mul four b) (mul four i)) (eq_symm (mul_add_r four i b)));
+  let shift := eq_trans (add_assoc p (mul (mul four width) j) (mul four i)) (eq_congr (add p) delta);
+  let cell := eq_trans (add_swap4 x a i b) (eq_congr (add (add x i)) (eq_symm (mul_add_r width row j)));
+  let merge := eq_trans (eq_symm (mul_add_r four (add x a) (add i b))) (eq_congr (mul four) cell);
+  eq_trans shift (eq_trans (add_assoc pixels (mul four (add x a)) (mul four (add i b)))
+    (eq_congr (add pixels) merge))
+
+theorem fhMono (n a b : Nat) (le : Le a b) : Le (mul n a) (mul n b) :=
+  rw_le (mul a n) (mul b n) (mul n a) (mul n b) (mul_comm n a) (mul_comm n b) (mul_le_mul_r n a b le)
+
+theorem fhStride (width x w : Nat) (cols : Le (add x w) width) : Le (mul four w) (mul four width) :=
+  fhMono four w width (le_trans w (add x w) width (le_add_l x w) cols)
+
+theorem fhClip (start len bound i : Nat) (fits : Le (add start len) bound) (live : Lt i len) :
+    Lt (add start i) bound :=
+  le_trans (succ (add start i)) (add start len) bound (add_le_add_l (succ i) len start live) fits
+
+# A column may be one past the image. Its cell index is still at most
+# the next row start, which is at most the surface size.
+theorem fhLimit (width height col line : Nat) (cx : Le col width) (cy : Lt line height) :
+    Le (add col (mul width line)) (mul width height) :=
+  let r := mul width line;
+  le_trans (add col r) (mul width (succ line)) (mul width height)
+    (eq_subst (Le (add col r)) (add_comm width r) (add_le_add_r col width cx r))
+    (fhMono width (succ line) height cy)
+
+theorem fhBound (pixels width height : Nat) (span : Lt (add pixels (mul four (mul width height))) swBase)
+    (i : Nat) (inside : Le i (mul width height)) : Lt (add pixels (mul four i)) swBase :=
+  let cells := mul width height;
+  le_trans (succ (add pixels (mul four i))) (succ (add pixels (mul four cells))) swBase
+    (add_le_add_l (mul four i) (mul four cells) pixels (fhMono four i cells inside)) span
+
+theorem fhPitch (pixels width height row h : Nat) (span : Lt (add pixels (mul four (mul width height))) swBase)
+    (rows : Le (add row h) height) (pos : Lt zero h) : Lt (mul four width) swBase :=
+  let tall := pos_of_lt row height (fhClip row h height zero rows pos);
+  let pitch := mul four width;
+  le_trans (succ pitch) (succ (add pixels pitch)) swBase (le_add_l pixels pitch)
+    (fhBound pixels width height span width (fhLimit width height width zero (le_refl width) tall))
+
+theorem fhFit (pixels width height x row w h : Nat) (span : Lt (add pixels (mul four (mul width height))) swBase)
+    (cols : Le (add x w) width) (rows : Le (add row h) height) :
+    FyFit (fhBase pixels width x row) w (mul four width) h :=
+  fun (j : Nat) (yj : Lt j h) =>
+    let edge := add (add x w) (mul width (add row j));
+    let last := fhLimit width height (add x w) (add row j) cols (fhClip row h height j rows yj);
+    eq_subst (fun (n : Nat) => Lt n swBase) (eq_symm (fhAt pixels width x row w j))
+      (fhBound pixels width height span edge last)
+
+# For a live column its successor is still a valid exclusive edge. This
+# gives a strict cell bound, hence space for any of its four byte offsets.
+theorem fhByte (pixels width height x row w h : Nat) (cols : Le (add x w) width) (rows : Le (add row h) height)
+    (i j d : Nat) (xi : Lt i w) (yj : Lt j h) (byte : Lt d four) (Q : Prop)
+    (use : forall (t : Nat), Lt t (mul four (mul width height)) ->
+      Eq Nat (add (fyAt (fhBase pixels width x row) (mul four width) i j) d) (add pixels t) -> Q) : Q :=
+  let col := add x i;
+  let line := add row j;
+  let cells := mul width height;
+  let cell := add col (mul width line);
+  let edge := fhLimit width height (succ col) line (fhClip x w width i cols xi) (fhClip row h height j rows yj);
+  let inside := eq_subst (fun (n : Nat) => Le n cells) (succ_add (mul width line) col) edge;
+  let p := fyAt (fhBase pixels width x row) (mul four width) i j;
+  let offset := mul four cell;
+  use (add offset d) (foByte cells cell d inside byte)
+    (eq_trans (add_eq2 p (add pixels offset) d d (fhAt pixels width x row i j) (eq_refl d))
+      (add_assoc pixels offset d))
+
+# An arbitrary address protected from the whole surface at entry is
+# protected from each store, independently of color or the final RAM.
+theorem fhOutside (pixels width height x row w h : Nat) (cols : Le (add x w) width) (rows : Le (add row h) height)
+    (a : Nat) (away : SrOutside a pixels (mul four (mul width height))) (i j : Nat) (xi : Lt i w) (yj : Lt j h) :
+    SrOutside a (fyAt (fhBase pixels width x row) (mul four width) i j) four :=
+  let p := fyAt (fhBase pixels width x row) (mul four width) i j;
+  let miss := fun (n : Nat) => Same (beq a n) no;
+  fun (d : Nat) (byte : Lt d four) =>
+    fhByte pixels width height x row w h cols rows i j d xi yj byte (miss (add p d))
+      (fun (t : Nat) (inside : Lt t (mul four (mul width height))) (addr : Eq Nat (add p d) (add pixels t)) =>
+        symm Nat (add p d) (add pixels t) addr miss (away t inside))

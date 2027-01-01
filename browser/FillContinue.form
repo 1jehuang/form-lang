@@ -1,0 +1,119 @@
+import FillReflect
+import FillScale
+
+# The flag is a one-use call token. Initially no call has been seen.
+# Paint cannot return, skip the call or make a second one. The token
+# carries no RAM: neither this cut nor done may read or write memory.
+def FwFlag : Type1 := Type -> Bit
+def fwBefore : FwFlag := fun (X : Type) => no
+def fwAfter : FwFlag := fun (X : Type) => yes
+def FwRun : Type1 := FwFlag -> Prop
+def fwReject : FwRun := fun (used : FwFlag) => FFalse
+def fwResume (go : Prop) : FwRun := fun (used : FwFlag) => pick Prop (used Nat) go FFalse
+
+def FwPixel : Type1 := Av -> Av -> Av -> (Av -> FwRun) -> FwRun
+def FwLine : Type1 := Av -> Av -> Av -> Av -> Av -> Av -> FwRun
+def FwCut : Type1 := Av -> FwLine
+def FwLinks (A : Type1) : Type1 :=
+  FwPixel -> FwCut -> FwCut -> FwLine -> (Av -> FwCut) -> FwRun -> A
+
+def fwPart (A : Type1) (body : FHooks Av FwFlag (FwLinks A)) (ret : Av -> FwRun)
+    (pixel : FwPixel) (line : FwLine) (done : FwRun) : A :=
+  let test := fun (cond : Av -> Av -> Prop) (x y : Av) (t f : FwRun) (used : FwFlag) =>
+    FChoice (cond x y) (t used) (f used);
+  let read := fun (x y : Av) (k : Av -> FwRun) => fwReject;
+  let write := fun (p i v : Av) (k : FwRun) => fwReject;
+  let skip := fun (a b c d e f g : Av) => fwReject;
+  body avLit ret (test (FEq Av)) (test pxLt)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) read read read read read read write write write write
+    pixel skip skip line (fun (a : Av) => skip) done
+
+# The done cut must itself return zero. All calls and jumps fail here.
+structure FwStop (v : Av) (m out : SpMap) : Prop where
+  nil : FEq Av v (av zero);
+  frame : Eq SpMap m out
+
+def FwDone (m out : SpMap) : Prop :=
+  fwPart FwRun (ArchBody_brFill_done Av FwRun)
+    (fun (v : Av) => fwResume (FwStop v m out))
+    (fun (a b c : Av) (k : Av -> FwRun) => fwReject)
+    (fun (a b c d e f : Av) => fwReject) fwReject fwAfter
+
+theorem fwDone (m : SpMap) : FwDone m m :=
+  FwStop_mk (av zero) m m (fRefl Av (av zero)) (refl SpMap m)
+
+# Bind all six actual live-ins, including the original color and bottom,
+# to the entry of the simultaneous line/fill closure on the same map.
+structure FwEntry (y p w h c width : Nat) (m out : SpMap) (i bytes ink pitch bottom row : Av) : Prop where
+  live : Lt zero p;
+  first : FEq Av i (av y);
+  count : FEq Av bytes (av (mul four w));
+  color : FEq Av ink (av c);
+  stride : FEq Av pitch (av (mul four width));
+  limit : FEq Av bottom (av (add y h));
+  base : FEq Av row (av p);
+  loops : FySource y p w h c (mul four width) m out
+
+structure FwCall (doc x y : Nat) (a b d : Av) (resume : Prop) : Prop where
+  document : FEq Av a (av doc);
+  column : FEq Av b (av x);
+  first : FEq Av d (av y);
+  next : resume
+
+# p is supplied by the caller of this contract, not derived from brPixel.
+# The only permitted call checks its three arguments and resumes at p.
+def FwPaint (doc x y p w h c width : Nat) (m out : SpMap) : Prop :=
+  let pixel := fun (a b d : Av) (k : Av -> FwRun) (used : FwFlag) =>
+    pick Prop (used Nat) FFalse (FwCall doc x y a b d (k (av p) fwAfter));
+  let line := fun (a b d e f g : Av) => fwResume (FwEntry y p w h c width m out a b d e f g);
+  fwPart FwCut (ArchBody_brFill_paint Av FwRun) (fun (v : Av) => fwReject)
+    pixel line (fwResume (FwStop (av p) m out))
+    (av doc) (av x) (av y) (av w) (av c) (av width) (av (add y h)) fwBefore
+
+structure FwSource (doc x y p w h c width : Nat) (m out : SpMap) : Prop where
+  paint : FwPaint doc x y p w h c width m out;
+  done : FwDone out out
+
+# Expose the two word-valued products only on the non-null arm.
+def FwScaled (y p w h c width : Nat) (m out : SpMap) : Prop :=
+  FwEntry y p w h c width m out (av y) (av (swMul w four)) (av c) (av (swMul width four))
+    (av (add y h)) (av p)
+
+theorem fwContinue (doc x y p w h c width : Nat) (m out : SpMap)
+    (next : FChoice (FEq Av (av p) (av zero)) (FwStop (av p) m out)
+      (FwScaled y p w (succ h) c width m out)) :
+    FwSource doc x y p w (succ h) c width m out :=
+  let branch := FChoice (FEq Av (av p) (av zero)) (FwStop (av p) m out)
+    (FwScaled y p w (succ h) c width m out);
+  let call := FwCall doc x y (av doc) (av x) (av y) branch;
+  let run := FwCall_mk doc x y (av doc) (av x) (av y) branch
+    (fRefl Av (av doc)) (fRefl Av (av x)) (fRefl Av (av y)) next;
+  FwSource_mk doc x y p w (succ h) c width m out
+    (fYes (Lt y (add y (succ h))) call FFalse (le_add_r y h) run) (fwDone out)
+
+theorem fwPaint (doc x y p n h c width : Nat) (m : SpMap) (live : Lt zero p)
+    (vertical : Lt (add y (succ h)) swBase) (fit : FyFit p (succ n) (mul four width) (succ h))
+    (wFit : Lt (mul four (succ n)) swBase) (widthFit : Lt (mul four width) swBase) :
+    FwSource doc x y p (succ n) (succ h) c width m (fyGrid c (succ n) (mul four width) (succ h) p m) :=
+  let w := succ n;
+  let k := succ h;
+  let pitch := mul four width;
+  let out := fyGrid c w pitch k p m;
+  let nonzero := fun (eq : FEq Av (av p) (av zero)) (Q : Prop) =>
+    lt_irrefl zero Q (eq (fun (v : Av) => Lt zero (avN v)) live);
+  let entry := FwEntry_mk y p w k c width m out
+    (av y) (av (swMul w four)) (av c) (av (swMul width four)) (av (add y k)) (av p)
+    live (fRefl Av (av y)) (pxEqAv (swMul w four) (mul four w) (fuFour w wFit))
+    (fRefl Av (av c)) (pxEqAv (swMul width four) pitch (fuFour width widthFit))
+    (fRefl Av (av (add y k))) (fRefl Av (av p)) (fySource y p n h c pitch m vertical fit);
+  fwContinue doc x y p w h c width m out
+    (fNo (FEq Av (av p) (av zero)) (FwStop (av p) m out) (FwScaled y p w k c width m out) nonzero entry)
+
+# A null supplied result reaches done without needing either product to fit.
+theorem fwZero (doc x y w h c width : Nat) (m : SpMap) :
+    FwSource doc x y zero w (succ h) c width m m :=
+  let same := fRefl Av (av zero);
+  fwContinue doc x y zero w h c width m m
+    (fYes (FEq Av (av zero) (av zero)) (FwStop (av zero) m m) (FwScaled y zero w (succ h) c width m m)
+      same (FwStop_mk (av zero) m m same (refl SpMap m)))

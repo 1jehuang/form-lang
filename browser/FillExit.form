@@ -1,0 +1,109 @@
+import FillPlacement
+import LoadedSteps
+
+# MOV $0,%rax, LEAVE, RET at the end of the 113-site brFill image.
+def feT110 : SxSite := sxOrd so_l ib00 ib70 (ic48 (icc7 (icc0 (ic00 (ic00 (ic00 (ic00 nil)))))))
+def feT111 : SxSite := sxOrd so_O ib00 ib70 (icc9 nil)
+def feT112 : SxSite := sxOrd so_y ib00 ib70 (icc3 nil)
+
+structure FeCode (code : SxCode) : Prop where
+  s110 : Eq SxSite (code ib6e) feT110;
+  s111 : Eq SxSite (code ib6f) feT111;
+  s112 : Eq SxSite (code ib70) feT112
+
+# Reuse the split at 87. None of the final three sites has a relative
+# target, so their resolution needs no assumption on the load address.
+theorem fePack (code : SxCode) (p : Nat) (d : SpMap)
+    (at : forall (j : Nat), Eq SxSite (code (add j ib57)) (siCode (seResolve d flTail p) j)) : FeCode code :=
+  FeCode_mk code (at ib17) (at ib18) (at ib19)
+
+theorem feLoadedCode (m : SpMap) (b : Nat) (loaded : GbAt b fl_text_brFill_0 m) :
+    FeCode (siCode (seLink b (bmRead ib71 m b))) :=
+  let d := seLookup b flImage;
+  symm SeImage (bmRead ib71 m b) flImage (flReads m b loaded)
+    (fun (i : SeImage) => FeCode (siCode (seLink b i)))
+    (fePack (siCode (seLink b flImage)) (add b flStart) d (flSkip b d))
+
+# LEAVE reads the saved RBP out of the current RAM. RET consumes the
+# adjacent word, checking its value only if a logical caller is known.
+def feLeave (r u : SpMap) : SpMap :=
+  upd (upd (upd r zero zero) seven (swAdd (r eight) eight)) eight (srLoad u (r eight) eight)
+def feRegs (r u : SpMap) : SpMap := upd (feLeave r u) seven (swAdd (swAdd (r eight) eight) eight)
+
+theorem feRax (r u : SpMap) : Eq Nat (feRegs r u zero) zero := refl Nat zero
+theorem feRbp (r u : SpMap) : Eq Nat (feRegs r u eight) (srLoad u (r eight) eight) :=
+  refl Nat (srLoad u (r eight) eight)
+theorem feRsp (r u : SpMap) : Eq Nat (feRegs r u seven) (swAdd (swAdd (r eight) eight) eight) :=
+  refl Nat (swAdd (swAdd (r eight) eight) eight)
+theorem feExtra (r u : SpMap) (i : Nat) : Eq Nat (feRegs r u (add i ib0b)) (r (add i ib0b)) :=
+  refl Nat (r (add i ib0b))
+
+def FeLink (chain : NList) (ip : SpMap) (base : Nat) (u : SpMap) : Prop :=
+  listRec (fun (l : NList) => Prop) Truth
+    (fun (next : Nat) (tail : NList) (unused : Prop) => Eq Nat (srLoad u (swAdd base eight) eight) (ip next)) chain
+
+def feEnd (chain : NList) (v u world : SpMap) : SpConfig :=
+  listRec (fun (l : NList) => SpConfig) (spconfig ib70 nil (spstate v u world) yes no)
+    (fun (next : Nat) (tail : NList) (unused : SpConfig) => blAtSite tail next v u world) chain
+
+# Factor out the actual RET address check. A mismatch faults without
+# popping either stack. A match resumes with exactly the caller's tail.
+theorem feCheck (next : Nat) (tail : NList) (r u world ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (ok : Bit) (test : Eq Bit (beq (ip next) (srLoad u (r seven) eight)) ok) :
+    Eq SpConfig (blHead (cons next tail) ib70 r u world ip raw env feT112)
+      (pick SpConfig ok (blAtSite tail next (upd r seven (swAdd (r seven) eight)) u world)
+        (spconfig ib70 (cons next tail) (spstate r u world) yes yes)) :=
+  let saved := srLoad u (r seven) eight;
+  let a := upd r seven (swAdd (r seven) eight);
+  let good := spresult (spstate a u world) ib70 saved no no no;
+  let bad := spresult (spstate r u world) ib70 zero no yes no;
+  let start := blAtSite (cons next tail) ib70 r u world;
+  let fetch := sxFetch (fun (i : Nat) => feT112);
+  let run := fun (b : Bit) =>
+    let eval := fun (c : SpConfig) (tag : MeTag) (bytes : NList) => pick SpResult b good bad;
+    shFinal (spRun (spMachine fetch eval blQuiet env) one start);
+  let end := fun (b : Bit) => pick SpConfig b (blAtSite tail next a u world)
+    (spconfig ib70 (cons next tail) (spstate r u world) yes yes);
+  trans SpConfig (run (beq (ip next) saved)) (run ok) (end ok)
+    (congr Bit SpConfig run (beq (ip next) saved) ok test)
+    (bitInd (fun (b : Bit) => Eq SpConfig (run b) (end b)) (refl SpConfig (end yes)) (refl SpConfig (end no)) ok)
+
+theorem feSteps (code : SxCode) (sites : FeCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r u world : SpMap) (end : SpConfig)
+    (ret : Eq SpConfig (blHead chain ib70 (feLeave r u) u world ip raw env feT112) end) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) three (blAtSite chain ib6e r u world))) end :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let a := upd r zero zero;
+  let c110 := blAtSite chain ib6e r u world;
+  let c111 := blAtSite chain ib6f a u world;
+  let c112 := blAtSite chain ib70 (feLeave r u) u world;
+  let clear := blPeek chain code ib6e r u world ip raw env feT110 c111 (FeCode_s110 code sites) (refl SpConfig c111);
+  let leave := blPeek chain code ib6f a u world ip raw env feT111 c112 (FeCode_s111 code sites) (refl SpConfig c112);
+  blStep step post two c110 c111 clear
+    (blStep step post one c111 c112 leave
+      (blPeek chain code ib70 (feLeave r u) u world ip raw env feT112 end (FeCode_s112 code sites) ret))
+
+theorem feExit (code : SxCode) (sites : FeCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r u world : SpMap) (link : FeLink chain ip (r eight) u) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) three (blAtSite chain ib6e r u world)))
+      (feEnd chain (feRegs r u) u world) :=
+  let end := fun (l : NList) => feEnd l (feRegs r u) u world;
+  let P := fun (l : NList) => FeLink l ip (r eight) u ->
+    Eq SpConfig (blHead l ib70 (feLeave r u) u world ip raw env feT112) (end l);
+  let saved := srLoad u (swAdd (r eight) eight) eight;
+  feSteps code sites ip raw env chain r u world (end chain)
+    (siListInd P (fun (h : Truth) => refl SpConfig (end nil))
+      (fun (next : Nat) (tail : NList) (ih : P tail) (h : Eq Nat saved (ip next)) =>
+        feCheck next tail (feLeave r u) u world ip raw env yes
+          (beq_complete (ip next) saved (symm Nat saved (ip next) h))) chain link)
+
+theorem feReject (code : SxCode) (sites : FeCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (next : Nat) (tail : NList) (r u world : SpMap)
+    (wrong : Eq Bit (beq (ip next) (srLoad u (swAdd (r eight) eight) eight)) no) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) three
+      (blAtSite (cons next tail) ib6e r u world)))
+      (spconfig ib70 (cons next tail) (spstate (feLeave r u) u world) yes yes) :=
+  feSteps code sites ip raw env (cons next tail) r u world
+    (spconfig ib70 (cons next tail) (spstate (feLeave r u) u world) yes yes)
+    (feCheck next tail (feLeave r u) u world ip raw env no wrong)

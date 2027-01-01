@@ -1,0 +1,186 @@
+import FillPlacement
+import FillStep
+
+# brFill_line starts one instruction into block 80. Compare the split
+# against the full assembly, retaining the original image's resolver.
+def fiFront : SeImage := bmImage (rsTake fl_pp0_0 ib51) fl_dd0_0
+def fiTail : SeImage := rsDrop (bmImage fl_pp0_80 fl_dd0_80)
+theorem fiView : Eq SeImage flImage (seAppend fiFront fiTail) := refl SeImage flImage
+theorem fiCount : Eq Nat (clCount fiFront) ib51 := refl Nat ib51
+
+theorem fiSkip (b : Nat) (d : SpMap) (j : Nat) :
+    Eq SxSite (siCode (seResolve d flImage b) (add j ib51))
+      (siCode (seResolve d fiTail (clEnd fiFront b)) j) :=
+  let q := seAppend fiFront fiTail;
+  let code := fun (i : SeImage) (n : Nat) => siCode (seResolve d i b) (add j n);
+  let site := siCode (seResolve d fiTail (clEnd fiFront b)) j;
+  symm SeImage flImage q fiView (fun (i : SeImage) => Eq SxSite (code i ib51) site)
+    (fiCount (fun (n : Nat) => Eq SxSite (code q n) site) (clSkip fiTail d j fiFront b))
+
+def fiT81 : SxSite := sxOrd so_k ib50 ib70 (ic48 (ic8b (ic45 (icb0 nil))))
+def fiT82 : SxSite := sxOrd so_m ib58 ib70 (ic48 (ic89 (ic45 (ica8 nil))))
+def fiT83 : SxSite := fiT81
+def fiT84 : SxSite := sxOrd so_b ib20 ib70 (ic48 (ic8b (ic4d (ice0 nil))))
+def fiT85 : SxSite := sxOrd so_A ib00 ib70 (ic48 (ic01 (icc8 nil)))
+def fiT86 : SxSite := sxOrd so_m ib60 ib70 (ic48 (ic89 (ic45 (ica0 nil))))
+
+structure FiCode (code : SxCode) : Prop where
+  s81 : Eq SxSite (code ib51) fiT81;
+  s82 : Eq SxSite (code ib52) fiT82;
+  s83 : Eq SxSite (code ib53) fiT83;
+  s84 : Eq SxSite (code ib54) fiT84;
+  s85 : Eq SxSite (code ib55) fiT85;
+  s86 : Eq SxSite (code ib56) fiT86
+
+theorem fiPack (code : SxCode) (p : Nat) (d : SpMap)
+    (at : forall (j : Nat), Eq SxSite (code (add j ib51)) (siCode (seResolve d fiTail p) j)) :
+    FiCode code :=
+  FiCode_mk code (at zero) (at one) (at two) (at three) (at four) (at five)
+
+theorem fiLoadedCode (m : SpMap) (b : Nat) (loaded : GbAt b fl_text_brFill_0 m) :
+    FiCode (siCode (seLink b (bmRead ib71 m b))) :=
+  let d := seLookup b flImage;
+  symm SeImage (bmRead ib71 m b) flImage (flReads m b loaded)
+    (fun (i : SeImage) => FiCode (siCode (seLink b i)))
+    (fiPack (siCode (seLink b flImage)) (clEnd fiFront b) d (fiSkip b d))
+
+# At the line cut, w is already a byte count. Preserve both MOVs into
+# RAX in the register term and the order of the two eight-byte stores.
+def fiRow (r : SpMap) : Nat := swSub (r eight) ib50
+def fiWidth (r : SpMap) : Nat := swSub (r eight) ib20
+def fiMem (r m : SpMap) (row bytes : Nat) : SpMap :=
+  srStore (srStore m (fsCursor r) eight row) (fsStop r) eight (add row bytes)
+def fiRegs (r : SpMap) (row bytes : Nat) : SpMap :=
+  let reload := upd (upd r zero row) zero row;
+  upd (upd reload one bytes) zero (add row bytes)
+
+theorem fiRbp (r : SpMap) (row bytes : Nat) :
+    Eq Nat (fiRegs r row bytes eight) (r eight) := refl Nat (r eight)
+theorem fiRsp (r : SpMap) (row bytes : Nat) :
+    Eq Nat (fiRegs r row bytes seven) (r seven) := refl Nat (r seven)
+
+# The reloads at 83 and 84 use the memory AFTER the cursor spill. Only
+# the two initial homes need to miss this first write for execution.
+theorem fiStep (code : SxCode) (sites : FiCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (row bytes : Nat)
+    (hRow : Eq Nat (srLoad m (fiRow r) eight) row)
+    (hWidth : Eq Nat (srLoad m (fiWidth r) eight) bytes)
+    (rowClear : BlApart (fiRow r) (fsCursor r)) (widthClear : BlApart (fiWidth r) (fsCursor r))
+    (fit : Lt (add row bytes) swBase) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) six
+      (blAtSite chain ib51 r m world)))
+      (blAtSite chain ib57 (fiRegs r row bytes) (fiMem r m row bytes) world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let spill := srStore m (fsCursor r) eight row;
+  let again := blMiss m (fiRow r) (fsCursor r) row row rowClear hRow;
+  let width := blMiss m (fiWidth r) (fsCursor r) row bytes widthClear hWidth;
+  let r82 := upd r zero row;
+  let r84 := upd r82 zero row;
+  let r85 := upd r84 one bytes;
+  let r86 := fiRegs r row bytes;
+  let c81 := at ib51 r m;
+  let c82 := at ib52 r82 m;
+  let c83 := at ib53 r82 spill;
+  let c84 := at ib54 r84 spill;
+  let c85 := at ib55 r85 spill;
+  let c86 := at ib56 r86 spill;
+  let end := at ib57 r86 (fiMem r m row bytes);
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e81 := edge ib51 r m fiT81 c82 (FiCode_s81 code sites)
+    (fsSet chain ib52 r m world zero (srLoad m (fiRow r) eight) row hRow);
+  let e82 := edge ib52 r82 m fiT82 c83 (FiCode_s82 code sites) (refl SpConfig c83);
+  let e83 := edge ib53 r82 spill fiT83 c84 (FiCode_s83 code sites)
+    (fsSet chain ib54 r82 spill world zero (srLoad spill (fiRow r) eight) row again);
+  let e84 := edge ib54 r84 spill fiT84 c85 (FiCode_s84 code sites)
+    (fsSet chain ib55 r84 spill world one (srLoad spill (fiWidth r) eight) bytes width);
+  let e85 := edge ib55 r85 spill fiT85 c86 (FiCode_s85 code sites)
+    (fsSet chain ib56 r85 spill world zero (swAdd row bytes) (add row bytes) (arPlus row bytes fit));
+  let e86 := edge ib56 r86 spill fiT86 end (FiCode_s86 code sites) (refl SpConfig end);
+  blStep step post five c81 c82 e81
+    (blStep step post four c82 c83 e82
+    (blStep step post three c83 c84 e83
+    (blStep step post two c84 c85 e84
+    (blStep step post one c85 c86 e85 e86))))
+
+theorem fiLoadedStep (b : Nat) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (loaded : GbAt b fl_text_brFill_0 m) (row bytes : Nat)
+    (hRow : Eq Nat (srLoad m (fiRow r) eight) row)
+    (hWidth : Eq Nat (srLoad m (fiWidth r) eight) bytes)
+    (rowClear : BlApart (fiRow r) (fsCursor r)) (widthClear : BlApart (fiWidth r) (fsCursor r))
+    (fit : Lt (add row bytes) swBase) :
+    Eq SpConfig (shFinal (spRun (blMachine b (bmRead ib71 m b) raw env) six
+      (blAtSite chain ib51 r m world)))
+      (blAtSite chain ib57 (fiRegs r row bytes) (fiMem r m row bytes) world) :=
+  let image := seLink b (bmRead ib71 m b);
+  fiStep (siCode image) (fiLoadedCode m b loaded) (siIp b image) (siRaw raw) env chain r m world
+    row bytes hRow hWidth rowClear widthClear fit
+
+# The spill pair affects no other byte or disjoint word. This covers the
+# incoming row, byte count, y, pitch, bottom, and any saved caller homes.
+theorem fiOutside (r m : SpMap) (row bytes p : Nat)
+    (cursor : SrOutside p (fsCursor r) eight) (stop : SrOutside p (fsStop r) eight) :
+    Eq Nat (fiMem r m row bytes p) (m p) :=
+  let spill := srStore m (fsCursor r) eight row;
+  trans Nat (fiMem r m row bytes p) (spill p) (m p)
+    (srStore_outside spill p eight (fsStop r) (add row bytes) stop)
+    (srStore_outside m p eight (fsCursor r) row cursor)
+
+theorem fiHome (r m : SpMap) (row bytes a v : Nat)
+    (cursor : BlApart a (fsCursor r)) (stop : BlApart a (fsStop r))
+    (prior : Eq Nat (srLoad m a eight) v) : Eq Nat (srLoad (fiMem r m row bytes) a eight) v :=
+  blMiss (srStore m (fsCursor r) eight row) a (fsStop r) (add row bytes) v stop
+    (blMiss m a (fsCursor r) row v cursor prior)
+
+theorem fiBytes (r m : SpMap) (row bytes : Nat) (bounded : BlBytes m) :
+    BlBytes (fiMem r m row bytes) :=
+  blByteStore (srStore m (fsCursor r) eight row) (blByteStore m bounded (fsCursor r) eight row)
+    (fsStop r) eight (add row bytes)
+
+theorem fiCursor (r m : SpMap) (row bytes : Nat) (apart : BlApart (fsCursor r) (fsStop r))
+    (fit : Lt (add row bytes) swBase) :
+    Eq Nat (srLoad (fiMem r m row bytes) (fsCursor (fiRegs r row bytes)) eight) row :=
+  let small := le_trans (succ row) (succ (add row bytes)) swBase (le_add_r row bytes) fit;
+  blMiss (srStore m (fsCursor r) eight row) (fsCursor r) (fsStop r) (add row bytes) row apart
+    (brRead m (fsCursor r) row small)
+
+theorem fiStop (r m : SpMap) (row bytes : Nat) (fit : Lt (add row bytes) swBase) :
+    Eq Nat (srLoad (fiMem r m row bytes) (fsStop (fiRegs r row bytes)) eight) (add row bytes) :=
+  brRead (srStore m (fsCursor r) eight row) (fsStop r) (add row bytes) fit
+
+theorem fiInk (r m : SpMap) (row bytes rgb : Nat)
+    (cursor : BlApart (fsInk r) (fsCursor r)) (stop : BlApart (fsInk r) (fsStop r))
+    (hInk : Eq Nat (srLoad m (fsInk r) eight) rgb) :
+    Eq Nat (srLoad (fiMem r m row bytes) (fsInk (fiRegs r row bytes)) eight) rgb :=
+  fiHome r m row bytes (fsInk r) rgb cursor stop hInk
+
+# Read the cursor through the stop spill, and retain separation in the
+# reverse direction for the consumer. Do not ask for both directions.
+theorem fiReverse (a b : Nat) (apart : BlApart a b) : BlApart b a :=
+  fun (i : Nat) (hi : Lt i eight) (j : Nat) (hj : Lt j eight) =>
+    let x := add b i;
+    let y := add a j;
+    let test := beq x y;
+    bit_cases test (Same test no)
+      (fun (hit : Holds test) =>
+        let same := beq_sound x y hit;
+        let miss := same (fun (p : Nat) => Same (beq y p) no) (apart j hj i hi);
+        yes_ne_no (trans Bit yes (beq y y) no (symm Bit (beq y y) yes (beq_refl y)) miss) (Same test no))
+      (fun (miss : Same test no) => miss)
+
+# Supply the entire inner-loop state constructor from initial RAM and
+# address separations. No premises concern the contents of either spill.
+theorem fiReady (r m : SpMap) (row bytes rgb : Nat) (bounded : BlBytes m)
+    (hInk : Eq Nat (srLoad m (fsInk r) eight) rgb)
+    (inkCursor : BlApart (fsInk r) (fsCursor r)) (inkStop : BlApart (fsInk r) (fsStop r))
+    (stopCursor : BlApart (fsStop r) (fsCursor r)) (fit : Lt (add row bytes) swBase)
+    (Q : Prop) (give : BlBytes (fiMem r m row bytes) ->
+      Eq Nat (srLoad (fiMem r m row bytes) (fsCursor (fiRegs r row bytes)) eight) row ->
+      Eq Nat (srLoad (fiMem r m row bytes) (fsInk (fiRegs r row bytes)) eight) rgb ->
+      Eq Nat (srLoad (fiMem r m row bytes) (fsStop (fiRegs r row bytes)) eight) (add row bytes) ->
+      BlApart (fsInk (fiRegs r row bytes)) (fsCursor (fiRegs r row bytes)) ->
+      BlApart (fsStop (fiRegs r row bytes)) (fsCursor (fiRegs r row bytes)) -> Q) : Q :=
+  give (fiBytes r m row bytes bounded)
+    (fiCursor r m row bytes (fiReverse (fsStop r) (fsCursor r) stopCursor) fit)
+    (fiInk r m row bytes rgb inkCursor inkStop hInk) (fiStop r m row bytes fit) inkCursor stopCursor

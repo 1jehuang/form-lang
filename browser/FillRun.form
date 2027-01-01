@@ -1,0 +1,140 @@
+import FillSource
+import FillPlacement
+import FillStep
+
+# At the first store the cursor, ink and stop are live stack words. Only
+# the cursor is written by the loop. Preserve the other two for re-entry.
+structure FmState (r m : SpMap) (p c limit : Nat) : Prop where
+  bytes : BlBytes m;
+  cursor : Eq Nat (srLoad m (fsCursor r) eight) p;
+  ink : Eq Nat (srLoad m (fsInk r) eight) c;
+  stop : Eq Nat (srLoad m (fsStop r) eight) limit;
+  colorSlot : BlApart (fsInk r) (fsCursor r);
+  endSlot : BlApart (fsStop r) (fsCursor r)
+
+structure FmCell (r : SpMap) (p : Nat) : Prop where
+  cursor : BlNarrow (fsCursor r) p;
+  ink : BlNarrow (fsInk r) p;
+  stop : BlNarrow (fsStop r) p
+
+def FmSpace (r : SpMap) (p n : Nat) : Prop :=
+  forall (i : Nat), Lt i n -> FmCell r (frAt p i)
+
+def FmAgree (r m src : SpMap) : Prop :=
+  forall (q : Nat), SrOutside q (fsCursor r) eight -> Eq Nat (m q) (src q)
+
+theorem fmSpace (r : SpMap) (p n : Nat) (space : FmSpace r p (succ n)) : FmSpace r (add p four) n :=
+  fun (i : Nat) (lt : Lt i n) => frNext p i (FmCell r) (space (succ i) lt)
+
+theorem fmKeep (r m src : SpMap) (p c : Nat) (agree : FmAgree r m src) :
+    FmAgree r (fsMem r m p c) (pxPut p c src) :=
+  fun (q : Nat) (away : SrOutside q (fsCursor r) eight) =>
+    trans Nat (fsMem r m p c q) (pxPut p c m q) (pxPut p c src q)
+      (srStore_outside (pxPut p c m) q eight (fsCursor r) (add p four) away)
+      (blPoint m src q p c (agree q away) four)
+
+theorem fmState (r m : SpMap) (p c limit : Nat) (state : FmState r m p c limit)
+    (clear : FmCell r p) (fit : Lt (add p four) swBase) :
+    FmState (fsRegs r p c limit) (fsMem r m p c) (add p four) c limit :=
+  let data := pxPut p c m;
+  let step := add p four;
+  let cursor := fsCursor r;
+  let ink := fsInk r;
+  let stop := fsStop r;
+  let color := FmState_colorSlot r m p c limit state;
+  let end := FmState_endSlot r m p c limit state;
+  let keep := fun (a x : Nat) (slot : BlApart a cursor) (miss : BlNarrow a p)
+      (h : Eq Nat (srLoad m a eight) x) => blMiss data a cursor step x slot (fsMiss m a p c x miss h);
+  let bytes := blByteStore m (FmState_bytes r m p c limit state) p four c;
+  FmState_mk (fsRegs r p c limit) (fsMem r m p c) step c limit
+    (blByteStore data bytes cursor eight step) (brRead data cursor step fit)
+    (keep ink c color (FmCell_ink r p clear) (FmState_ink r m p c limit state))
+    (keep stop limit end (FmCell_stop r p clear) (FmState_stop r m p c limit state)) color end
+
+# The postcondition fixes ordinal 98, the world, logical stack, saved
+# registers and the final cursor. All non-cursor bytes match one source map.
+def FmPost (chain : NList) (world r : SpMap) (c limit : Nat) (out : SpMap) (end : SpConfig) : Prop :=
+  forall (Q : Prop), (forall (v u : SpMap), Eq SpConfig end (blAtSite chain ib62 v u world) ->
+    Eq Nat (v seven) (r seven) -> Eq Nat (v eight) (r eight) -> FmState v u limit c limit ->
+    FmAgree r u out -> Q) -> Q
+
+theorem fmDone (chain : NList) (world r m src : SpMap) (p c : Nat) (state : FmState r m p c (add p four))
+    (clear : FmCell r p) (fit : Lt (add p four) swBase) (agree : FmAgree r m src) :
+    FmPost chain world r c (add p four) (pxPut p c src)
+      (blAtSite chain ib62 (fsRegs r p c (add p four)) (fsMem r m p c) world) :=
+  let limit := add p four;
+  let a := fsRegs r p c limit;
+  let t := fsMem r m p c;
+  let end := blAtSite chain ib62 a t world;
+  fun (Q : Prop) (take : forall (v u : SpMap), Eq SpConfig end (blAtSite chain ib62 v u world) ->
+      Eq Nat (v seven) (r seven) -> Eq Nat (v eight) (r eight) -> FmState v u limit c limit ->
+      FmAgree r u (pxPut p c src) -> Q) =>
+    take a t (refl SpConfig end) (fsRsp r p c limit) (fsRbp r p c limit)
+      (fmState r m p c limit state clear fit) (fmKeep r m src p c agree)
+
+def FmRun (step : SpStep) (chain : NList) (world : SpMap) (n : Nat) : Prop :=
+  forall (r m src : SpMap) (p c : Nat),
+    let limit := frAt p (succ n);
+    Lt limit swBase -> FmState r m p c limit -> FmSpace r p (succ n) -> FmAgree r m src ->
+    BlAfter step (FmPost chain world r c limit (frFold c (succ n) p src)) (mul ib0b (succ n))
+      (blAtSite chain ib57 r m world)
+
+theorem fmLast (code : SxCode) (sites : FlCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (world : SpMap) :
+    FmRun (sxMachine code ip blPermit raw blQuiet env) chain world zero :=
+  fun (r m src : SpMap) (p c : Nat) (fit : Lt (add p four) swBase)
+      (state : FmState r m p c (add p four)) (space : FmSpace r p one) (agree : FmAgree r m src) =>
+    let limit := add p four;
+    let step := sxMachine code ip blPermit raw blQuiet env;
+    let start := blAtSite chain ib57 r m world;
+    let end := blAtSite chain ib62 (fsRegs r p c limit) (fsMem r m p c) world;
+    let clear := space zero decide;
+    let run := fsLe code sites ip raw env chain r m world p c limit
+      (FmState_cursor r m p c limit state) (FmState_ink r m p c limit state)
+      (FmState_stop r m p c limit state) (FmState_endSlot r m p c limit state)
+      (FmCell_cursor r p clear) (FmCell_stop r p clear) fit (le_refl limit);
+    symm SpConfig (shFinal (spRun step ib0b start)) end run (FmPost chain world r c limit (pxPut p c src))
+      (fmDone chain world r m src p c state clear fit agree)
+
+# The last iteration falls through. Each earlier one really branches back
+# to 87. The inductive suffix uses the registers and memory after the JB.
+theorem fmMore (code : SxCode) (sites : FlCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (world : SpMap) (n : Nat)
+    (ih : FmRun (sxMachine code ip blPermit raw blQuiet env) chain world n) :
+    FmRun (sxMachine code ip blPermit raw blQuiet env) chain world (succ n) :=
+  fun (r m src : SpMap) (p c : Nat) (fit : Lt (frAt p (succ (succ n))) swBase)
+      (state : FmState r m p c (frAt p (succ (succ n)))) (space : FmSpace r p (succ (succ n)))
+      (agree : FmAgree r m src) =>
+    let limit := frAt p (succ (succ n));
+    let step := sxMachine code ip blPermit raw blQuiet env;
+    let start := blAtSite chain ib57 r m world;
+    let clear := space zero decide;
+    let x := add p four;
+    let next := frAt x (succ n);
+    let same := frNext p (succ n);
+    let live := symm Nat limit next same (Lt x) (frLive x n);
+    let small := frFit x limit live fit;
+    let a := fsRegs r p c limit;
+    let u := fsMem r m p c;
+    let data := pxPut p c src;
+    let mid := blAtSite chain ib57 a u world;
+    let out := frFold c (succ n) x data;
+    let rest := mul ib0b (succ n);
+    let post := FmPost chain world r c limit out;
+    let edge := fsLt code sites ip raw env chain r m world p c limit
+      (FmState_cursor r m p c limit state) (FmState_ink r m p c limit state)
+      (FmState_stop r m p c limit state) (FmState_endSlot r m p c limit state)
+      (FmCell_cursor r p clear) (FmCell_stop r p clear) small live;
+    let ready := same (FmState a u x c) (fmState r m p c limit state clear small);
+    let path := ih a u data x c (same (fun (v : Nat) => Lt v swBase) fit) ready
+      (fmSpace r p (succ n) space) (fmKeep r m src p c agree);
+    let tail := symm Nat limit next same
+      (fun (v : Nat) => BlAfter step (FmPost chain world r c v out) rest mid) path;
+    rtJoin step ib0b rest start (fun (z : SpConfig) => Eq SpConfig z mid) post edge
+      (fun (z : SpConfig) (reached : Eq SpConfig z mid) => symm SpConfig z mid reached (BlAfter step post rest) tail)
+
+theorem fmRun (code : SxCode) (sites : FlCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (world : SpMap) :
+    forall (n : Nat), FmRun (sxMachine code ip blPermit raw blQuiet env) chain world n :=
+  natInd (FmRun (sxMachine code ip blPermit raw blQuiet env) chain world)
+    (fmLast code sites ip raw env chain world) (fmMore code sites ip raw env chain world)
