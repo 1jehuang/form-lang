@@ -68,6 +68,16 @@ The minimum J displacement is checked in Form, not exercised by these
 small ELFs. These examples do not prove that the host implements the
 encoder for every input.
 
+## GPU kernels
+
+Use `./form --kind opencl FormLang/GpuExample.form group.cl` for
+[SPMD device code](FORM-GPU.md). This is a typed Form declaration target,
+not a reinterpretation of SIMD rows. Each work-item has private registers.
+The host authenticates the `Gpu` import prefix, checks the actual kernel's
+phase witness and rechecks the literal OpenCL bytes before publication.
+There is no unchecked mode or CPU fallback. Device compilation and enqueue
+are outside the Form compiler.
+
 ## Integer SIMD
 
 Put `vectors a b c` immediately after `registers ...` (0 to 26 scalar

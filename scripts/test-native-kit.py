@@ -444,6 +444,28 @@ def mismatched_policy(kit, work):
     print('PASS extracted kit refuses freshly pinned architecture mismatch', flush=True)
 
 
+def gpu_control(work, kit):
+    # No ICD or Python shader generator in the target. Use only the
+    # extracted host, the shipped Form library and the normal publisher.
+    out = work/'group.cl'
+    src = 'FormLang/GpuExample.form'
+    run(kit, '--check', '--kind', 'opencl', src)
+    run(kit, '--kind', 'opencl', src, out)
+    original = out.read_bytes()
+    if sha256(original).hexdigest() != 'fd3d0d9efaf4813ca3c56925392ffbab6535e64500bc33c61f83015f0a9becbf':
+        raise AssertionError('wrong checked GPU artifact')
+    bad = kit/'FormLang/BeforePublish.form'
+    with bad.open('xb') as f:
+        f.write((kit/src).read_bytes().replace(b'gpuBarrier', b''))
+    try:
+        run(kit, '--kind', 'opencl', bad, out, error='kernel_safe failed type checking')
+        if out.read_bytes() != original:
+            raise AssertionError('unpublished shared read replaced GPU artifact')
+    finally:
+        bad.unlink()
+    print('PASS standalone GPU source and shared-memory rejection', flush=True)
+
+
 def cost_control(kit):
     # Use the extracted host and shipped proofs only. Never run guest code.
     for name, expected in [
@@ -750,6 +772,7 @@ def test(work):
     gate = git('cat-file', 'blob', f'{match[1]}:scripts/kernel/check-model.sh')
     model_inventory(kit, gate.decode())
     model_control(work, kit)
+    gpu_control(work, kit)
     cost_control(kit)
     bound_control(work, kit)
     indexed_control(work, kit)

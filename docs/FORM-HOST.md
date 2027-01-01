@@ -136,6 +136,7 @@ parent for the destination. Only after two archives match does it retain
 | `./form --kind elf examples/double.form double.elf` | Bare-metal RV64 ELF, not a Linux program. |
 | `./form --kind rows examples/double.form double.bin` | Intermediate Form ISA records, not a program receipt. |
 | `./form --kind serialized examples/double.form double.ser` | Serialized Sys statement. |
+| `./form --kind opencl FormLang/GpuExample.form group.cl` | [GPU kernel](FORM-GPU.md) with checked phase transitions and OpenCL C byte replay. `--check --kind opencl` checks without publishing. |
 | `./form --assembly scripts/kernel/Pages.form Pages.s` | Emit x86-64 SysV assembly after checking the module and its architecture (full checkout). |
 | `./form --proof-frame scripts/kernel/Pages.form Pages.bin` | Export the checked term actions for independent replay, not an executable (full checkout). |
 | `./form --rebuild form.next --reference form` | Rebuild the Linux host and require byte equality before replacing `form.next`. |

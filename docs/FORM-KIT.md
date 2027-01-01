@@ -78,6 +78,32 @@ against a saved copy of the ISA and call options, even with the opt-out.
 These checks reject mismatches before replacing a file. They are not proofs
 of the checkers, the CPU, or the assembler and linker used after `--assembly`.
 
+## Compile a GPU kernel
+
+```sh
+./form --check --kind opencl FormLang/GpuExample.form
+./form --kind opencl FormLang/GpuExample.form group.cl
+./form --kind opencl FormLang/GpuTickets.form tickets.cl
+```
+
+No GPU is needed to compile. Put your own file next to `Gpu.form` with
+`import Gpu` first, `def kernel : GpuKernel := ...` and
+`theorem kernel_safe : GpuSafe kernel := decide`. See `GpuCore.form` for
+the typed operations. Every lane follows the same finite control path.
+`gpuPut` writes the lane's slot, `gpuBarrier` publishes a workgroup tile,
+and `gpuGet` reads a published slot. Before overwriting a tile after reads,
+insert another barrier. Removing the barrier in the example fails the proof.
+The target checks the library identity, phase rules and exact output bytes,
+not the driver or hardware. It rejects `--unverified`.
+
+The output is OpenCL C 3.0, not a CPU executable. Supply the required
+collective and atomic features. For these examples enqueue `form_gpu` with
+zero offset and a positive multiple of 64 lanes in full 64-lane groups.
+Use separate aligned buffers for a readable and a writable `uint` per lane
+and one shared `atomic_uint` initialized before enqueue. Wait for completion
+before reading back. See the [GPU guide](https://github.com/1jehuang/form-lang/blob/master/docs/FORM-GPU.md)
+for the full launch contract, memory ordering and physical tests.
+
 ## What does this program cost?
 
 Run these in the unpacked directory. They check the program and inspect

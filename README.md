@@ -81,6 +81,12 @@ full checkout for the [development kernel](#run-linux-programs-in-form-kernel),
 its linked-code checks, and the [cross-procedure example](examples/flow/composed/).
 The proof checker and the operating system are different things.
 
+**[GPU kernels](docs/FORM-GPU.md)** use typed Form operations for lane
+identity, shared tiles, barriers, subgroup and workgroup collectives, and
+scoped atomics. Try `./form --kind opencl FormLang/GpuExample.form group.cl`
+in this checkout. The compiler checks the shared-memory protocol and emitted
+OpenCL source. Building that source for a device and launching it are separate.
+
 The [fixed resident](docs/RESIDENT.md#fixed-resident-service) and
 [paired demo](docs/SERVERLESS.md) are separate research targets, not other
 editions of Form Kernel. `pilot/` and `experiments/` are not build inputs for
