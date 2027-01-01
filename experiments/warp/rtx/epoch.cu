@@ -164,7 +164,7 @@ kernel void retire(const uint4 *state, uint4 *out, const uint *status, uint tena
 
 // Lab-only, never in a measured graph. Compare the entire device image with
 // the first run, whose complete bytes go back for independent verification.
-kernel void compare_all(const uint *a, const uint *b, uint n, uint *mismatch) {
+kernel void compare_all(const uint *a, const uint *b, uint *mismatch, uint n) {
     uint i = blockIdx.x * LANES + LANE;
     if (i < n && a[i] != b[i]) atomicMin(mismatch, i);
 }

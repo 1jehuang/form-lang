@@ -1,0 +1,129 @@
+"""No provider requests or GPU. Use the pinned dependencies from rent.py."""
+
+import os
+import tempfile
+import unittest
+from collections import Counter
+from decimal import Decimal
+from pathlib import Path
+from struct import unpack_from
+from unittest.mock import patch
+
+from fixtures import expected, inputs, reference, verify
+from link import typed
+from rent import claim, guard, quote
+from window import LIMIT, METHODS, MODES, ROUNDS, WINDOWS, Window
+
+
+class Contracts(unittest.TestCase):
+    def test_budget(self):
+        rates = {
+            "gpu_hour_cost_rtx6000": "3.39",
+            "cpu_hour_cost": "0.0473",
+            "mem_gib_hour_cost": "0.008",
+            "egress_gib_cost": "0.04",
+        }
+        plan = quote(rates)
+        self.assertEqual(plan["gpu"], "RTX-PRO-6000")
+        self.assertAlmostEqual(float(plan["estimate_usd"]), 0.24746922)
+        guard(plan, Decimal("0.25"))
+        for ceiling in ["0.24", "NaN", "0", "Infinity", "0.31"]:
+            with self.assertRaises(ValueError):
+                guard(plan, Decimal(ceiling))
+        for k in rates:
+            with self.assertRaises(ValueError):
+                quote({**rates, k: "NaN"})
+        with tempfile.TemporaryDirectory(dir=os.environ["JCODE_SCRATCH_DIR"]) as path:
+            root = Path(path)
+            for i in range(4):
+                self.assertEqual(claim(root).name, f"attempt-{i + 1}")
+            with self.assertRaises(ValueError):
+                claim(root)
+
+    def test_launch_sizes(self):
+        for bad in [
+            (0, 1, 1),
+            (1025, 1, 1),
+            (1, 9, 1),
+            (1, 1, 262145),
+            (1024, 8, 262144),
+        ]:
+            with self.assertRaises(ValueError):
+                Window("bad", *bad)
+        for w in WINDOWS:
+            self.assertEqual(w.output % 16, 0)
+            self.assertLess(w.output, 1 << 31)
+            for method in METHODS:
+                policy, chunk, groups = w.geometry(method)
+                self.assertLessEqual(groups, w.geometry("tile1k")[2])
+                self.assertEqual(groups % w.slots, 0)
+                self.assertEqual(
+                    sum(
+                        min(chunk, w.width - i * chunk)
+                        for i in range(groups // w.slots)
+                    ),
+                    w.width,
+                )
+                if not policy:
+                    self.assertEqual(groups, w.slots)
+            if not w.stress:
+                for mode in MODES:
+                    slots = [m for r, which, m in w.order() if which == mode and r]
+                    for i in range(4):
+                        self.assertEqual(
+                            Counter(slots[i::4]), dict.fromkeys(METHODS, ROUNDS // 4)
+                        )
+
+    def test_unchecked_body(self):
+        for name in ("Gate", "Vote"):
+            with self.assertRaises(ValueError):
+                typed(name, b"return 0;")
+
+    def test_tenant_boundaries(self):
+        w = WINDOWS[0]
+        raw = inputs(w)
+        with tempfile.TemporaryDirectory(dir=os.environ["JCODE_SCRATCH_DIR"]) as path:
+            cmd = reference(Path(path))
+            actual, counts = expected(w, raw, cmd)
+            self.assertEqual(counts["0"], 97)
+            for slot, reason in [
+                (0, 13),
+                (2, 11),
+                (3, 12),
+                (8, 6),
+                (9, 7),
+                (10, 8),
+                (11, 9),
+                (14, 1),
+                (15, 4),
+                (16, 2),
+                (17, 0),
+                (15 + w.tenants, 0),
+            ]:
+                _, index, code, size = unpack_from(
+                    "<4I", actual, 16 * (w.tenants + slot)
+                )
+                self.assertEqual(
+                    (index, code, size), (slot, reason, 0 if reason else w.stride - 128)
+                )
+                start = w.header + slot * w.stride + 64
+                if reason:
+                    self.assertEqual(
+                        actual[start : start + w.stride - 128], bytes(w.stride - 128)
+                    )
+            self.assertEqual(unpack_from("<I", actual, 4 * 16 + 4)[0], LIMIT)
+            for slot in range(w.slots):
+                pos = w.outbox + 16 * (w.tenants + slot)
+                self.assertNotEqual(unpack_from("<I", actual, pos + 8)[0], 0)
+                self.assertEqual(unpack_from("<I", actual, pos + 12)[0], 0)
+            # Force differences in state, receipt, erased output and final guard.
+            with patch("fixtures.expected", return_value=(bytes(actual), counts)):
+                for offset in (0, 16 * w.tenants, w.header + 64, len(actual) - 1):
+                    actual[offset] ^= 1
+                    with self.assertRaises(ValueError):
+                        verify(cmd, w, raw, actual)
+                    actual[offset] ^= 1
+
+
+if __name__ == "__main__":
+    unittest.main()
