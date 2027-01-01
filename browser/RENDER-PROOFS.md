@@ -128,10 +128,35 @@ code. A proof cut is not an artificial return. The gate checks the partition
 and pins the imported proof closure. It is **not** one theorem about an ELF
 entry point executing a document.
 
-The ELF reader, quotation, placement and partition remain trusted. The
-ordinary source-flow to machine lowering, loader, physical CPU, C adapter,
-libraries, and file integrity after checking are not established by this
-result. The extra static relocation table is not a runtime dependency.
+The ELF reader, quotation, placement and partition remain trusted. The extra
+static relocation table is not a runtime dependency.
+
+## Where do the source and machine semantics meet?
+
+For `rfPublish`, [lowering_proof.py](lowering_proof.py) also takes the
+verbatim procedure from that build's checked `Display.form` closure and the
+original flow from its sealed profile. A separate architecture root reflects
+the procedure again with the same layout declarations. Its machine input is
+the same procedure quotation and RX interval as the whole-image check. The
+publisher requires both jobs, even when every assembly byte already agrees.
+
+In [Lowering.form](Lowering.form), `publishLowered` starts with the quoted
+text loaded at an arbitrary base, an empty call stack and the two arguments
+in RDI and RSI. Form checks the resolved sites, proves all 34 machine steps
+and compares the result with `ArchBody_rfPublish` interpreted over the same
+initial byte memory. The observations are termination, fault status, RAX
+and **every byte outside the temporary stack frame**. The two source stores
+use the modeled little-endian RAM in order, not an assumed final image.
+
+This is an isolated-entry theorem. `BlInputs` requires word bounds, separated
+stack slots, the four input fields clear of those slots and the first output
+store clear of them. Fetch uses the initial text image, accesses are permitted
+and interrupts are off. It does not establish register preservation for a
+caller, a real loader or CPU, the C adapter, other procedures' lowering or
+file integrity after checking. Source slicing and quotation are trusted.
+`test_lowering_proof.py` changes a field in both assembly and loaded bytes,
+then separately changes a return in both source and flow. The first breaks a
+machine step and the second breaks endpoint equality. Neither is executed.
 
 ## Concrete documents, every pixel
 
@@ -164,7 +189,7 @@ that the path is exercised, not a proof that layout establishes its premises.
 
 ```sh
 python3 -B browser/build.py
-python3 -B -Werror -m unittest browser.test_native browser.test_machine_proof browser.test_document_proof
+python3 -B -Werror -m unittest browser.test_native browser.test_machine_proof browser.test_lowering_proof browser.test_document_proof
 ```
 
 ## PNG input and snapshots

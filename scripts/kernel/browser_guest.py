@@ -165,8 +165,10 @@ def stage_browser(root):
                  ('platforms/libqwayland.so', 'wayland-shell-integration/libxdg-shell.so'))
     build = Path(__file__).resolve().parents[2] / 'browser/build.py'
     with tempfile.TemporaryDirectory(dir=root.parent) as tmp:
+        # A cold build also proves the mapped instructions, rfPublish
+        # lowering and document transactions before staging any bytes.
         subprocess.run([sys.executable, '-IB', build, '--output', tmp], cwd=root,
-                       env=ENV, timeout=90, check=True, stdout=subprocess.DEVNULL)
+                       env=ENV, timeout=300, check=True, stdout=subprocess.DEVNULL)
         stage_native(root, Path(tmp) / 'form-browser', niri=True)
 
 

@@ -4,8 +4,9 @@
 Here the same build's .s files supply assembly operations and operands. The RX
 segment supplies only the independent byte list. Form assembles the former,
 checks the latter and instantiates Machine.form's RAM-decoding execution law.
-The ELF reader, assembly quotation and placement in this adapter are trusted,
-not a proof of the compiler's source lowering, loader or physical x86 CPU.
+The separate Lowering.form job checks source semantics for rfPublish alone.
+The ELF reader, assembly quotation and placement in this adapter are trusted.
+There is no general proof of source lowering, the loader or a physical CPU.
 """
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -307,7 +308,9 @@ def verify(job):
 
 
 def check(image, directory, pin):
-    """Require both gates on one private link before any publication."""
+    """Require all three checks on one private link before publication."""
+    from . import lowering_proof  # consumes the same Procedure quotation
+
     image, directory = bytes(image), Path(directory).resolve()
     program = native.check(image, directory, pin)
     procs = procedures(image, program, directory.parent / 'assembly', pin)
@@ -316,7 +319,14 @@ def check(image, directory, pin):
     with tempfile.TemporaryDirectory(prefix='machine-', dir=directory.parent) as tmp:
         work = Path(tmp)
         stage(work, directory)
+        # The semantic proof has its own v2 root, generated modules and
+        # additional libraries. Keep its namespace separate from the RX jobs.
+        lower = work / 'lower'
+        lower.mkdir()
+        stage(lower, directory)
         jobs = [quote(work, i, group) for i, group in enumerate(groups)]
-        with ThreadPoolExecutor(max_workers=3) as workers:
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            endpoint = workers.submit(lowering_proof.check, lower, directory, pin, procs)
             list(workers.map(verify, jobs))
+            endpoint.result()
     return program

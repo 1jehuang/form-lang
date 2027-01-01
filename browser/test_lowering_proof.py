@@ -1,0 +1,111 @@
+"""Source-to-machine regression on a real private link. Never run a mutation."""
+from dataclasses import replace
+from hashlib import sha256
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+try:
+    from browser import build, lowering_proof, machine_proof as machine, native
+finally:
+    sys.path.pop(0)
+
+
+class LoweringProofTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
+        cls.addClassCleanup(tmp.cleanup)
+        cls.work = Path(tmp.name).resolve()
+        cls.source = cls.work / 'form'
+        cls.pin = (build.HERE / 'profile.pin').read_text()
+        exe = cls.work / build.BINARY.name
+        build.link(cls.work, exe)
+        image = exe.read_bytes()
+        program = native.check(image, cls.source, cls.pin)
+        cls.procs = machine.procedures(image, program, cls.work / 'assembly', cls.pin)
+        cls.proofs = cls.work / 'proofs'
+        cls.proofs.mkdir()
+        machine.stage(cls.proofs, cls.source)
+
+    def test_checked_publication(self):
+        lowering_proof.check(self.proofs, self.source, self.pin, self.procs)
+
+    def test_matching_source_and_flow_but_wrong_return(self):
+        # Even an independently re-approved source and flow must give the
+        # result of the same machine steps, not just agree with each other.
+        source = self.work / 'wrong-result'
+        shutil.copytree(self.source, source)
+        display = source / 'Display.form'
+        end = b'store32 r bytes Notice_bytes\nreturn 1'
+        self.assertEqual(display.read_bytes().count(end), 1)
+        display.write_bytes(display.read_bytes().replace(end, end[:-1] + b'2'))
+        profile = source / 'Profile.form'
+        text = profile.read_bytes()
+        flow, = re.findall(rb'(?m)^flow rfPublish : .*$', text)
+        self.assertEqual(flow.count(b'ret (n 0x1)'), 1)
+        text = text.replace(flow, flow.replace(b'ret (n 0x1)', b'ret (n 0x2)'))
+        text = re.sub(rb'(?m)^module Display [0-9a-f]{64}$',
+                      b'module Display ' + lowering_proof._closure(source, 'Display'), text)
+        profile.write_bytes(text)
+        pin = '2:' + sha256(text).hexdigest() + ':' + self.pin.split(':', 2)[2]
+        with self.assertRaisesRegex(ValueError, 'declaration blDone failed type checking'):
+            lowering_proof.check(self.proofs, source, pin, self.procs)
+
+    def test_missing_endpoint_aborts_publication(self):
+        def private_link(root, exe):
+            shutil.copyfile(self.work / build.BINARY.name, exe)
+            shutil.copytree(self.work / 'assembly', root / 'assembly')
+            shutil.copytree(self.source, root / 'form')
+            (root / 'form/Lowering.form').write_bytes(b'')
+
+        out = self.work / 'out'
+        out.mkdir()
+        previous = out / build.BINARY.name
+        previous.write_bytes(b'previous')
+        # A positive result for every batch cannot replace the separate
+        # source-to-machine claim. The future must be awaited before commit.
+        with patch.object(build, 'link', private_link), patch.object(machine, 'verify'), \
+                self.assertRaisesRegex(ValueError, 'lowering proof closure'):
+            build.build(out)
+        self.assertEqual(previous.read_bytes(), b'previous')
+        self.assertEqual(list(out.iterdir()), [previous])
+
+    def test_wrong_field_with_matching_assembly_and_loaded_bytes(self):
+        # A bad lowering can agree perfectly with the assembler and the ELF.
+        # Load height twice instead of width followed by height. Update the
+        # field in both inputs to Machine.form, not the original source flow.
+        proc, = (p for p in self.procs if p.name == 'rfPublish')
+        code, data = proc.code.copy(), bytearray(proc.data)
+        j = next(i for i, site in enumerate(code) if site.op == 'q')
+        pos = sum(site.size for site in code[:j + 1]) - 1
+        self.assertEqual((code[j].digits, data[pos]), (b'\x48', 72))
+        code[j] = replace(code[j], digits=b'\x50')
+        data[pos] = 80
+        wrong = [replace(proc, code=code, data=bytes(data))]
+        machine.verify(machine.quote(self.proofs, 'Control', wrong))
+        with self.assertRaisesRegex(ValueError, 'declaration blEdge7 failed type checking'):
+            lowering_proof.check(self.proofs, self.source, self.pin, wrong)
+
+    def test_changed_source_and_missing_proof(self):
+        other = self.work / 'changed'
+        shutil.copytree(self.source, other)
+        display = other / 'Display.form'
+        original = display.read_bytes()
+        display.write_bytes(original + b'\n')
+        with self.assertRaisesRegex(ValueError, 'changed Display'):
+            lowering_proof.check(self.proofs, other, self.pin, self.procs)
+        display.write_bytes(original)
+        (other / 'Lowering.form').write_bytes(b'')
+        with self.assertRaisesRegex(ValueError, 'lowering proof closure'):
+            lowering_proof.check(self.proofs, other, self.pin, self.procs)
+
+
+if __name__ == '__main__':
+    unittest.main()
