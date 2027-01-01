@@ -1,0 +1,94 @@
+# The operations of the reflected execution. The word carrier and memory
+# have no postulated equality, arithmetic, or single-store laws.
+def cwOp (op : Nat -> Nat -> Nat) (x y : CW) : CW := cwOf (op (cwN x) (cwN y))
+
+def cwBits : FBits CW :=
+  FBits_mk CW (cwOp swSub) (cwOp swAnd) (cwOp swOr) (cwOp swXor) (cwOp swLeft) (cwOp swRight)
+
+def cwByte (m : SpMap) (a off : CW) : CW :=
+  cwOf (srLoad m (swAdd (cwN a) (cwN off)) one)
+
+theorem cwNonzero : FNot (FEq CW (cwLit rOne) (cwLit rZero)) :=
+  fun (e : FEq CW (cwLit rOne) (cwLit rZero)) => cwDistinct (fSym CW (cwLit rOne) (cwLit rZero) e)
+
+theorem cwCountdown : CanvasDecrease CW cwLit cwSat cwLt :=
+  fun (i : CW) (live : FNot (FEq CW i (cwLit rZero))) =>
+    let k := cwN i;
+    let pos := lt_or_le zero k (Lt zero k) (fun (h : Lt zero k) => h)
+      (fun (h : Le k zero) => live (cwNInjective i (cwLit rZero) (le_antisymm k zero h (le_zero k))) (Lt zero k));
+    eq_subst (fun (n : Nat) => Lt n k) (eq_symm (cwSatN i (cwLit rOne)))
+      (wdDecrease zero k (cwBound i) pos)
+
+# The only required comparisons are still justified by finite name
+# evidence on actual snapshot bytes, not an assumed comparison callback.
+theorem cwReady (m : SpMap) (equal : CW -> CW -> CW) (html body f d : CW)
+    (packed : Packed (cwSnapshot m) d)
+    (keys : CanvasNames CW cwLit cwPlus cwSat (cwSnapshot m) equal (cwByte m) html body d)
+    (solid : PaintReady CW cwLit cwPlus cwSat cwLt (cwSnapshot m) (cwOp swAnd) d)
+    (off : NoOverlay CW cwLit (cwSnapshot m) f) :
+    FrameReady CW cwLit cwPlus cwSat cwTimes cwLt (cwSnapshot m) (FBits_band CW cwBits) (cwByte m) equal html body f d :=
+  let load := cwSnapshot m;
+  fun (Q : Prop) (take : FillArithmetic CW cwLit cwPlus cwSat cwTimes cwLt ->
+      FillSurface CW cwLit cwPlus cwSat cwTimes cwLt load d ->
+      FNot (FEq CW (cwLit rOne) (cwLit rZero)) -> CanvasDecrease CW cwLit cwSat cwLt ->
+      CanvasNames CW cwLit cwPlus cwSat load equal (cwByte m) html body d ->
+      PaintReady CW cwLit cwPlus cwSat cwLt load (cwOp swAnd) d -> NoOverlay CW cwLit load f -> Q) =>
+    take cwArithmetic (packedSurface load d packed) cwNonzero cwCountdown keys solid off
+
+# The notice is a quiescent local reply. The only reread is the status
+# byte, whose initial value is already zero. The label capacity is 256.
+def RamIdle (m : SpMap) (f d : CW) : Prop :=
+  let z := cwLit rZero;
+  let load := cwSnapshot m;
+  let empty := fun (x : CW) => FEq CW x z;
+  forall (Q : Prop), (empty (load d (cwLit rHover)) -> empty (load d (cwLit rFocus)) ->
+    empty (load d (cwLit rTitle)) -> empty (load d (cwLit rMessage)) ->
+    empty (cwByte m (cwPlus (load f (cwLit rReply)) (cwLit rStatus)) z) -> empty (load f (cwLit rWeb)) -> Q) -> Q
+
+theorem cwCap : FNot (FEq CW (cwLit rLabelCap) (cwLit rZero)) :=
+  fun (h : FEq CW (cwLit rLabelCap) (cwLit rZero)) =>
+    zero_ne_succ (pred n256) FFalse (eq_symm (cwNEq (cwLit rLabelCap) (cwLit rZero) h))
+
+theorem cwIdle (m : SpMap) (f d : CW) (idle : RamIdle m f d) :
+    NoticeReady CW cwLit cwPlus (cwSnapshot m) (cwByte m) f d (cwSnapshot m f (cwLit rReply)) :=
+  let z := cwLit rZero;
+  let load := cwSnapshot m;
+  let empty := fun (x : CW) => FEq CW x z;
+  fun (Q : Prop) (take : FZero CW z cwPlus -> FNot (empty (cwLit rLabelCap)) ->
+      empty (load d (cwLit rHover)) -> empty (load d (cwLit rFocus)) ->
+      empty (load d (cwLit rTitle)) -> empty (load d (cwLit rMessage)) ->
+      empty (cwByte m (cwPlus (load f (cwLit rReply)) (cwLit rStatus)) z) -> empty (load f (cwLit rWeb)) -> Q) =>
+    idle Q (take cwZero cwCap)
+
+# Preserve the concrete RAM representation all the way from frame entry.
+def RamBytes (s : PxMem) : Prop := BlBytes (s Nat)
+
+theorem cwStoreBytes (width : Nat) (a v : CW) (s : PxMem) (ok : RamBytes s) :
+    RamBytes (cwStore width a v s) := blByteStore (s Nat) ok (cwN a) width (cwN v)
+
+def cwPrepared (m : SpMap) (f d : CW) : PxMem :=
+  noticeOut CW PxMem cwLit cwPlus (cwSnapshot m) (cwStore four) (cwStore one)
+    d (cwSnapshot m f (cwLit rReply)) (pxMem m)
+
+def RamPaint (m : SpMap) (equal : CW -> CW -> CW) (html body f d : CW) : PxMem -> Prop :=
+  Painted CW PxMem cwLit cwPlus cwSat cwTimes cwLt (cwSnapshot m) (cwStore four) equal html body d (cwPrepared m f d)
+
+def cwCommit (m : SpMap) (f d : CW) : PxMem -> PxMem :=
+  published CW PxMem cwLit cwPlus cwTimes (cwSnapshot m) (cwStore four) (cwStore eight) f d
+
+theorem cwPaintBytes (m : SpMap) (equal : CW -> CW -> CW) (html body f d : CW) (out : PxMem)
+    (bytes : BlBytes m) (trace : RamPaint m equal html body f d out) : RamBytes out :=
+  let load := cwSnapshot m;
+  let prepared := noticeInvariant CW PxMem cwLit cwPlus load (cwStore four) (cwStore one)
+    d (load f (cwLit rReply)) (pxMem m) RamBytes (cwStoreBytes four) (cwStoreBytes one) bytes;
+  paintInvariant CW PxMem cwLit cwPlus cwSat cwTimes cwLt load (cwStore four) equal html body d
+    (cwPrepared m f d) out RamBytes (cwStoreBytes four) prepared trace
+
+theorem cwCommitBytes (m : SpMap) (f d : CW) (out : PxMem) (bytes : RamBytes out) :
+    RamBytes (cwCommit m f d out) :=
+  let load := cwSnapshot m;
+  let address := cwPlus f (cwLit rFrameOutput);
+  let pointer := load d (cwLit rPixels);
+  let area := cwTimes (load d (cwLit rWidth)) (load d (cwLit rHeight));
+  cwStoreBytes four (cwPlus (load f (cwLit rReply)) (cwLit rByteCount)) (cwTimes area (cwLit rPixelBytes))
+    (cwStore eight address pointer out) (cwStoreBytes eight address pointer out bytes)

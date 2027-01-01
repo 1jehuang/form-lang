@@ -352,8 +352,11 @@ The browser uses one `architecture 2` call graph for parsing, cascade,
 layout, rasterization, controls, scripts, forms, URLs and history. `profile.pin`
 requires both the digest of `Profile.form` and a separate contract key covering
 the reviewed laws, static data and plans in **every** module. `build.py` takes
-one private snapshot and uses `--assembly-set --architecture` once. Core has
-one owner. There are no trusted machine calls or substitute peer bodies in
+one private snapshot, including the transitive word and RAM libraries,
+and uses `--assembly-set --architecture` once. `Display` reports the
+required `stableRam` proof on this same `Core`-first graph. The law gives
+the exact BGR0 bytes for supported retained solid draws under explicit
+snapshot and separation conditions. There are no trusted machine calls or substitute peer bodies in
 this graph. Form checks the full inventory before writing assembly. Before
 publication, `native.py` independently walks the final loaded bytes from the
 same Form sources. Form then checks assembly against the RX bytes and modeled

@@ -14,46 +14,22 @@ from pathlib import Path
 import re
 import subprocess
 
-from . import machine_proof as machine
+from . import machine_proof as machine, proof_sources
 
 require = machine.require
 # Additional proof closure. Machine.form and its imports are already pinned
 # in machine.stage. Shared declarations must come from the approved source
 # closure itself, not from a second copy of the ABI or memory transition.
 SHARED = ('Types', 'FrameTypes', 'RenderModel', 'SurfaceModel', 'PixelMemory', 'PublishSpec')
-EXTRA = ('AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest', 'AccessRoom')
-PROOFS = ('Lowering', 'PixelRam', 'BlCode', 'CallLayout', 'PublishCaller')
-PIN = '2dc81c6a4b98a1176c02affde8366c9b3d4d10f11c8af0b024e1d4ee45a27737'
+RAM = ('PixelRam', 'ByteRam')
+PROOFS = ('Lowering', *RAM, 'BlCode', 'CallLayout', 'PublishCaller', 'Words',
+          'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
+PIN = 'd49cb9f97801c5c5087bedf7207eb71ba2756d2e4e811c6df152e6274b9a7599'
 
 
 def _libraries(source):
     kernel = machine.ROOT / 'scripts/kernel'
-    return [*(source / f'{name}.form' for name in PROOFS), kernel / 'Words.form',
-            *(kernel / 'access' / f'{name}.form' for name in EXTRA)]
-
-
-def _closure(directory, root, required=()):
-    """Same ordered import request batches as Form's architecture loader."""
-    loaded, digest = {}, sha256()
-
-    def visit(name):
-        if name in seen:
-            return
-        seen.add(name)
-        if name in loaded:
-            for dep in loaded[name]:
-                visit(dep)
-        else:
-            data = (directory / f'{name}.form').read_bytes()
-            digest.update(name.encode('ascii') + b'\0' + data + b'\0')
-            loaded[name] = re.findall(r'(?m)^import (\w+)$', data.decode())
-
-    while True:
-        count, seen = len(loaded), set()
-        visit(root)
-        if len(loaded) == count:
-            require(set(required) <= loaded.keys(), 'missing shared publication model')
-            return digest.hexdigest().encode('ascii')
+    return [*(source / f'{name}.form' for name in PROOFS), kernel / 'access/AccessRoom.form']
 
 
 def _layout(work, proc):
@@ -115,7 +91,8 @@ def check(work, source, pin, procs):
     require(pin.split()[0].startswith('2:' + sha256(profile).hexdigest() + ':') and
             'Display' in pin.split()[1:], 'unapproved lowering profile')
     modules = re.findall(rb'(?m)^module Display ([0-9a-f]{64})$', profile)
-    require(modules == [_closure(source, 'Display', SHARED)], 'changed Display lowering source closure')
+    require(modules == [proof_sources.closure(source, 'Display', SHARED + RAM)],
+            'changed Display lowering source closure')
     bodies = re.findall(rb'(?ms)^proc rfPublish [^\n]+\n.*?^end\n', (source / 'Display.form').read_bytes())
     flows = re.findall(rb'(?m)^proc rfPublish [^\n]+\nflow rfPublish : [^\n]+\n', profile)
     candidates = [p for p in procs if p.name == 'rfPublish']
@@ -135,7 +112,7 @@ def check(work, source, pin, procs):
     root.write_bytes(b'import Types\nimport FrameTypes\nimport PublishCaller\nsystem implements LowerProfile\n' + bodies[0])
     # Only the derived replay root gets a fresh closure hash. Its contract is
     # copied byte-for-byte from the reviewed profile, never from the code.
-    local = b'architecture 2\nmodule Publish ' + _closure(work, 'Publish') + b'\n' + flows[0]
+    local = b'architecture 2\nmodule Publish ' + proof_sources.closure(work, 'Publish') + b'\n' + flows[0]
     (work / 'LowerProfile.form').write_bytes(local)
     key = '2:' + sha256(local).hexdigest() + ' Publish'
     result = subprocess.run([machine.FORM, '--check', '--architecture', key, root.name], cwd=work,

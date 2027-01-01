@@ -1,0 +1,65 @@
+import SystemWordLaws
+import X64Word
+
+# The fast path of swClip returns the original bits only when taking
+# the low limb would preserve their value. Leading zeroes are harmless.
+theorem wrLow (x : Nat) : Eq Nat (swWord x) (val (lowK swWidth (swBits x))) :=
+  let a := swBits x;
+  let flag := leb (nlen a) swWidth;
+  let goal := fun (b : Bit) => Eq Nat
+    (val (pick (N -> N) b (fun (v : N) => v) (lowK swWidth) a)) (val (lowK swWidth a));
+  bit_cases flag (goal flag)
+    (fun (h : Same flag yes) => symm Bit flag yes h goal
+      (eq_symm (lowK_small swWidth a (below_lt (val a) swBase (len_below swWidth a h)))))
+    (fun (h : Same flag no) => symm Bit flag no h goal (eq_refl (val (lowK swWidth a))))
+
+def wrHi (x : Nat) : Nat := val (shrK swWidth (swBits x))
+
+theorem wrSplit (x : Nat) : Eq Nat x (add (swWord x) (mul swBase (wrHi x))) :=
+  let a := swBits x;
+  let extra := mul swBase (wrHi x);
+  trans Nat x (val a) (add (swWord x) extra) (eq_symm (sw_bits_val x))
+    (trans Nat (val a) (add (val (lowK swWidth a)) extra) (add (swWord x) extra)
+      (split_sound swWidth a)
+      (eq_congr (fun (lo : Nat) => add lo extra) (eq_symm (wrLow x))))
+
+# Adding any number of whole words does not change the low limb.
+# Uniqueness only needs a bound on the remainder, not on x, y or q.
+theorem wrShift (x y q : Nat) (e : Eq Nat x (add y (mul swBase q))) :
+    Eq Nat (swWord x) (swWord y) :=
+  let lo := swWord y;
+  let hi := wrHi y;
+  let bound := eq_subst (fun (r : Nat) => Lt r swBase) (eq_symm (wrLow y))
+    (below_lt (val (lowK swWidth (swBits y))) swBase (lowK_below swWidth (swBits y)));
+  eq_trans (wrLow x) (lowK_eq swWidth (swBits x) lo (add hi q) bound
+    (eq_trans (sw_bits_val x) (eq_trans e
+      (eq_trans (eq_congr (fun (z : Nat) => add z (mul swBase q)) (wrSplit y))
+        (eq_trans (add_assoc lo (mul swBase hi) (mul swBase q))
+          (eq_congr (add lo) (eq_symm (mul_add_r swBase hi q))))))))
+
+# Move intermediate reductions to the outside of the calculation.
+theorem wrAddL (x y : Nat) : Eq Nat (swAdd (swWord x) y) (swAdd x y) :=
+  eq_symm (wrShift (add x y) (add (swWord x) y) (wrHi x)
+    (eq_trans (eq_congr (fun (z : Nat) => add z y) (wrSplit x))
+      (swap23 (swWord x) (mul swBase (wrHi x)) y)))
+
+theorem wrAddR (x y : Nat) : Eq Nat (swAdd x (swWord y)) (swAdd x y) :=
+  eq_trans (sw_add_comm x (swWord y))
+    (eq_trans (wrAddL y x) (sw_add_comm y x))
+
+theorem wrMulL (x y : Nat) : Eq Nat (swMul (swWord x) y) (swMul x y) :=
+  let hi := wrHi x;
+  eq_symm (wrShift (mul x y) (mul (swWord x) y) (mul hi y)
+    (eq_trans (eq_congr (fun (z : Nat) => mul z y) (wrSplit x))
+      (eq_trans (add_mul_r y (mul swBase hi) (swWord x))
+        (eq_congr (add (mul (swWord x) y)) (mul_assoc swBase hi y)))))
+
+theorem wrAssoc (a b c : Nat) : Eq Nat (swAdd a (swAdd b c)) (swAdd (swAdd a b) c) :=
+  eq_trans (wrAddR a (add b c))
+    (eq_trans (eq_congr swWord (eq_symm (add_assoc a b c)))
+      (eq_symm (wrAddL (add a b) c)))
+
+theorem wrDist (a b c : Nat) : Eq Nat (swMul (swAdd a b) c) (swAdd (swMul a c) (swMul b c)) :=
+  eq_trans (wrMulL (add a b) c)
+    (eq_trans (eq_congr swWord (add_mul_r c b a))
+      (eq_symm (eq_trans (wrAddL (mul a c) (swMul b c)) (wrAddR (mul a c) (mul b c)))))

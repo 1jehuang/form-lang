@@ -190,6 +190,35 @@ end
             build.component(self.work, build.HERE, assembly)
         self.assertFalse(list(assembly.iterdir()))
 
+    def test_transitive_proof_snapshot(self):
+        self.copy_sources()
+        proofs = build.proof_sources
+        approved, files = proofs.resolve(build.HERE, 'Display')
+        self.assertEqual((approved, files), proofs.resolve(self.work, 'Display'))
+        self.assertTrue(proofs.LIBRARY_NAMES <= files.keys())
+        # A deeply imported library must come from this snapshot, not
+        # another copy resolved relative to the checkout or process cwd.
+        path = self.work / 'WordRing.form'
+        path.write_bytes(path.read_bytes() + b'# changed\n')
+        self.assertNotEqual(approved, proofs.resolve(self.work, 'Display')[0])
+        with self.assertRaisesRegex(SystemExit, 'architecture source closure differs'):
+            build.component(self.work, build.HERE, self.work / 'assembly')
+        self.assertFalse(list((self.work / 'assembly').iterdir()))
+        path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            proofs.resolve(self.work, 'Display')
+
+    def test_renderer_receipts(self):
+        report = ''.join(f'checked {name} by term\n' for name in build.RENDERER_CLAIMS)
+        build.renderer_receipts(report)
+        for claim in ('ramTransfer', 'retainedPublication', 'stableRam', 'ArchLaw_stableRam'):
+            line = f'checked {claim} by term\n'
+            for bad in (report.replace(line, ''), report + line):
+                with self.subTest(claim=claim), self.assertRaisesRegex(SystemExit, claim):
+                    build.renderer_receipts(bad)
+        with self.assertRaisesRegex(SystemExit, 'axiom'):
+            build.renderer_receipts(report + 'axioms: invented\n')
+
     def pixel_modules(self):
         here = pathlib.Path(__file__).resolve().parent
         for name in ('Types', 'RenderModel', 'SurfaceModel', 'NameModel', 'PixelMemory', 'FillModel'):
@@ -296,6 +325,18 @@ end
             ('ColorModel', 'publishedColors', 'FEq V ret (n rOne) ->', 'FEq V ret (n rZero) ->'),
         ], owner=self.work / 'Display.form')
 
+    def test_concrete_surface(self):
+        # Reapprove all source digests. Even agreement with a newly
+        # proposed flow cannot establish one of these false byte laws.
+        self.repropose(self.render_modules(), [
+            ('BoundedOps', 'cwTimesN', 'cwOf (mul (cwN x) (cwN y))', 'cwOf (add (cwN x) (cwN y))'),
+            ('PackedModel', 'pkReduced', 'mul four (pkCell w x row)', 'mul eight (pkCell w x row)'),
+            ('PixelObserve', 'pxObserved', 'use r g b (bytes', 'use b g r (bytes'),
+            ('Retained', 'retainedRead', 'slot one rNoticeSize -> slot one rStatus',
+             'slot one rNoticeSize -> slot one rNoticeSize'),
+            ('RamTransfer', 'ramCopy', 'agree three decide', 'agree two decide'),
+        ], owner=self.work / 'Display.form')
+
     def test_linked_publication(self):
         self.repropose(self.render_modules(), [
             ('Display', 'overlayTotal', 'if b == 0 goto find', 'if b != 0 goto find'),
@@ -346,14 +387,14 @@ end
         self.assertEqual(digest, hashlib.sha256(plan.encode()).hexdigest())
 
     def copy_sources(self):
-        for path in build.HERE.glob('*.form'):
+        for path in build.proof_sources.inputs().values():
             if path.stem != 'Profile':
                 self.source(path.stem, path.read_text())
 
     def test_render_key_rejects_missing_law_after_repin(self):
         # A refreshed source digest cannot authorize a smaller mathematical job.
         self.copy_sources()
-        for theorem in ('blockPlacement', 'cascadeWinner', 'frameCommit', 'stableColors'):
+        for theorem in ('blockPlacement', 'cascadeWinner', 'frameCommit', 'stableColors', 'stableRam'):
             with self.subTest(theorem=theorem):
                 self.check_reduced_profile(theorem)
 
@@ -375,7 +416,7 @@ end
 
     def render_modules(self):
         names = (build.HERE / 'profile.pin').read_text().split()[1:]
-        for path in build.HERE.glob('*.form'):
+        for path in build.proof_sources.inputs().values():
             if path.stem != 'Profile':
                 self.source(path.stem, path.read_text().replace('system implements Profile',
                                                                'system implements Model'))

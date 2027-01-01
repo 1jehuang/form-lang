@@ -1,0 +1,166 @@
+# A packed image needs neither positive dimensions nor an alignment
+# assumption. The exclusive endpoint is compared by brFill and must fit too.
+structure Packed (load : CW -> CW -> CW) (doc : CW) : Prop where
+  base : Lt zero (cwN (load doc (cwLit rPixels)));
+  span : Lt (add (cwN (load doc (cwLit rPixels)))
+    (mul four (mul (cwN (load doc (cwLit rWidth))) (cwN (load doc (cwLit rHeight)))))) swBase;
+  viewport : Lt (add (cwN (load doc (cwLit rHeight))) (cwN (load doc (cwLit rScroll)))) swBase
+
+theorem pkStride : Eq Nat (cwN (cwLit rPixelBytes)) four := eq_refl four
+
+theorem pkBottom (h top : CW) (fits : Lt (add (cwN h) (cwN top)) swBase) :
+    FEq CW (cwSat (cwPlus h top) top) h :=
+  let end := cwOfSmall (add (cwN h) (cwN top)) fits;
+  cwNInjective (cwSat (cwPlus h top) top) h
+    (eq_trans (cwSatN (cwPlus h top) top)
+      (eq_trans (cwLeft natSub (cwN top) end) (add_sub_cancel (cwN h) (cwN top))))
+
+# Project the actual address computation. Push all intermediate word
+# reductions out first, so the single bound on the final address suffices.
+def pkCell (w x row : CW) : Nat := add (cwN x) (mul (cwN w) (cwN row))
+
+theorem pkReduced (p w x row : CW) :
+    Eq Nat (cwN (cwPlus p (cwTimes (cwPlus x (cwTimes row w)) (cwLit rPixelBytes))))
+      (swWord (add (cwN p) (mul four (pkCell w x row)))) :=
+  let i := cwPlus x (cwTimes row w);
+  let cell := pkCell w x row;
+  let product := eq_trans (cwTimesN row w) (eq_congr swWord (x64_mul_comm (cwN row) (cwN w)));
+  let index := eq_trans (cwPlusN x (cwTimes row w))
+    (eq_trans (eq_congr (swAdd (cwN x)) product) (wrAddR (cwN x) (mul (cwN w) (cwN row))));
+  let scaled := eq_trans (cwTimesN i (cwLit rPixelBytes))
+    (eq_trans (eq_congr (swMul (cwN i)) pkStride)
+      (eq_trans (cwLeft swMul four index)
+        (eq_trans (wrMulL cell four) (eq_congr swWord (x64_mul_comm cell four)))));
+  eq_trans (cwPlusN p (cwTimes i (cwLit rPixelBytes)))
+    (eq_trans (eq_congr (swAdd (cwN p)) scaled) (wrAddR (cwN p) (mul four cell)))
+
+# The right edge may be one past the last visible column. Even at this
+# edge, x + width * row <= width * (row + 1) <= width * height.
+theorem pkLimit (w h x row : Nat) (col : Le x w) (line : Lt row h) :
+    Le (add x (mul w row)) (mul w h) :=
+  let r := mul w row;
+  le_trans (add x r) (mul w (succ row)) (mul w h)
+    (eq_subst (Le (add x r)) (add_comm w r) (add_le_add_r x w col r))
+    (mul_mono_l w (succ row) h line)
+
+theorem pkStrict (p r x j : Nat) (step : Lt x j) :
+    Lt (add p (mul four (add x r))) (add p (mul four (add j r))) :=
+  let a := add x r;
+  let b := add j r;
+  let inc := eq_subst (fun (n : Nat) => Le n b) (succ_add r x) (add_le_add_r (succ x) j step r);
+  let grow := le_trans (succ (mul four a)) (mul four (succ a)) (mul four b)
+    (le_add_r (mul four a) three) (mul_mono_l four (succ a) b inc);
+  add_le_add_l (succ (mul four a)) (mul four b) p grow
+
+theorem packedAddress (load : CW -> CW -> CW) (doc x y : CW) (packed : Packed load doc)
+    (col : Le (cwN x) (cwN (load doc (cwLit rWidth))))
+    (line : cwLt (cwSat y (load doc (cwLit rScroll))) (load doc (cwLit rHeight))) :
+    Eq Nat (cwN (fillAddress CW cwLit cwPlus cwSat cwTimes load doc x y))
+      (add (cwN (load doc (cwLit rPixels)))
+        (mul four (pkCell (load doc (cwLit rWidth)) x (cwSat y (load doc (cwLit rScroll)))))) :=
+  let p := load doc (cwLit rPixels);
+  let w := load doc (cwLit rWidth);
+  let h := load doc (cwLit rHeight);
+  let row := cwSat y (load doc (cwLit rScroll));
+  let i := pkCell w x row;
+  let size := mul (cwN w) (cwN h);
+  let limit := pkLimit (cwN w) (cwN h) (cwN x) (cwN row) col line;
+  let bounded := add_le_add_l (mul four i) (mul four size) (cwN p) (mul_mono_l four i size limit);
+  let fits := wdBefore (add (cwN p) (mul four i)) (add (cwN p) (mul four size)) swBase
+    bounded (Packed_span load doc packed);
+  eq_trans (pkReduced p w x row) (cwWordId (add (cwN p) (mul four i)) fits)
+
+theorem packedSurface (load : CW -> CW -> CW) (doc : CW) (packed : Packed load doc) :
+    FillSurface CW cwLit cwPlus cwSat cwTimes cwLt load doc :=
+  let p := load doc (cwLit rPixels);
+  let w := load doc (cwLit rWidth);
+  let h := load doc (cwLit rHeight);
+  let top := load doc (cwLit rScroll);
+  let at := fillAddress CW cwLit cwPlus cwSat cwTimes load doc;
+  let row := fun (y : CW) => cwSat y top;
+  let live := fun (y : CW) => cwLt (row y) h;
+  fun (Q : Prop) (take : FEq CW (cwSat (cwPlus h top) top) h ->
+      (forall (x y : CW), cwLt x w -> live y -> FNot (FEq CW (at x y) (cwLit rZero))) ->
+      (forall (x j y : CW), cwLt x j -> FLe CW cwLt j w -> live y -> cwLt (at x y) (at j y)) -> Q) =>
+    take (pkBottom h top (Packed_viewport load doc packed))
+      (fun (x y : CW) (col : cwLt x w) (line : live y) (null : FEq CW (at x y) (cwLit rZero)) =>
+        let start := packedAddress load doc x y packed (lt_le (cwN x) (cwN w) col) line;
+        let delta := mul four (pkCell w x (row y));
+        let pos := le_trans one (cwN p) (add (cwN p) delta) (Packed_base load doc packed) (le_add_r (cwN p) delta);
+        let bad := eq_trans (eq_symm start) (eq_trans (cwNEq (at x y) (cwLit rZero) null) cwZeroN);
+        not_succ_le_zero zero FFalse (eq_subst (Lt zero) bad pos))
+      (fun (x j y : CW) (step : cwLt x j) (bound : FLe CW cwLt j w) (line : live y) =>
+        let col := cwLe j w bound;
+        let lo := packedAddress load doc x y packed (lt_le (cwN x) (cwN w) (cwAfter x j w step bound)) line;
+        let hi := packedAddress load doc j y packed col line;
+        let inc := pkStrict (cwN p) (mul (cwN w) (cwN (row y))) (cwN x) (cwN j) step;
+        eq_subst (Lt (cwN (at x y))) (eq_symm hi)
+          (eq_subst (fun (v : Nat) => Lt v (add (cwN p) (mul four (pkCell w j (row y))))) (eq_symm lo) inc))
+
+# For a visible pixel the strict column bound leaves room for every byte
+# of the store. Write the address as (k + 4 * cell) + pixels so that an
+# equality of two actual byte addresses can cancel the common base.
+theorem packedByte (load : CW -> CW -> CW) (doc x y k : CW) (packed : Packed load doc)
+    (col : cwLt x (load doc (cwLit rWidth)))
+    (line : cwLt (cwSat y (load doc (cwLit rScroll))) (load doc (cwLit rHeight)))
+    (off : cwLt k (cwLit rPixelBytes)) :
+    Eq Nat (cwN (cwPlus (fillAddress CW cwLit cwPlus cwSat cwTimes load doc x y) k))
+      (add (add (cwN k) (mul four (pkCell (load doc (cwLit rWidth)) x (cwSat y (load doc (cwLit rScroll))))))
+        (cwN (load doc (cwLit rPixels)))) :=
+  let p := cwN (load doc (cwLit rPixels));
+  let w := load doc (cwLit rWidth);
+  let h := load doc (cwLit rHeight);
+  let row := cwSat y (load doc (cwLit rScroll));
+  let i := pkCell w x row;
+  let size := mul (cwN w) (cwN h);
+  let byte := add (cwN k) (mul four i);
+  let inside := lt_add_mul (cwN w) (cwN x) (cwN row) (cwN h) col line;
+  let room := lt_add_mul four (cwN k) i size (eq_subst (Lt (cwN k)) pkStride off) inside;
+  let bounded := add_le_add_l byte (mul four size) p (lt_le byte (mul four size) room);
+  let fits := wdBefore (add p byte) (add p (mul four size)) swBase bounded (Packed_span load doc packed);
+  let at := fillAddress CW cwLit cwPlus cwSat cwTimes load doc x y;
+  let start := packedAddress load doc x y packed (lt_le (cwN x) (cwN w) col) line;
+  let sum := eq_trans (add_assoc p (mul four i) (cwN k)) (eq_congr (add p) (add_comm (mul four i) (cwN k)));
+  let value := eq_trans (cwPlusN at k) (eq_trans (cwLeft swAdd (cwN k) start) (eq_congr swWord sum));
+  eq_trans value (eq_trans (cwWordId (add p byte) fits) (add_comm p byte))
+
+# Recover an absolute document coordinate, only where the subtraction
+# did not saturate. This is why point visibility includes the top test.
+theorem pkRestore (top y : CW) (lo : FLe CW cwLt top y) :
+    Eq Nat (add (cwN (cwSat y top)) (cwN top)) (cwN y) :=
+  eq_trans (cwLeft add (cwN top) (cwSatN y top)) (sub_add_le (cwN top) (cwN y) (cwLe top y lo))
+
+# A collision forces equal pixel indices by quotient uniqueness at radix
+# four. Applying the same argument at radix width gives equal rows and
+# columns. No positivity premise on width is needed: both columns fit.
+theorem packedLayout (load : CW -> CW -> CW) (doc i j : CW) (packed : Packed load doc)
+    (column : cwLt i (load doc (cwLit rWidth)))
+    (top : FLe CW cwLt (load doc (cwLit rScroll)) j)
+    (bottom : cwLt j (cwPlus (load doc (cwLit rHeight)) (load doc (cwLit rScroll)))) :
+    FPointLayout CW cwLit cwPlus cwSat cwTimes cwLt load doc i j :=
+  let p := cwN (load doc (cwLit rPixels));
+  let w := load doc (cwLit rWidth);
+  let h := load doc (cwLit rHeight);
+  let t := load doc (cwLit rScroll);
+  let end := cwPlus h t;
+  let row := fun (y : CW) => cwSat y t;
+  let line := fun (y : CW) (lo : FLe CW cwLt t y) (hi : cwLt y end) =>
+    pkBottom h t (Packed_viewport load doc packed) (cwLt (row y)) (cwOffset t y end lo hi);
+  let at := fillAddress CW cwLit cwPlus cwSat cwTimes load doc;
+  let small := fun (k : CW) => cwLt k (cwLit rPixelBytes);
+  fun (a b : CW) (col : cwLt a w) (lo : FLe CW cwLt t b) (hi : cwLt b end)
+      (apart : FEq CW a i -> FEq CW b j -> FFalse) (k : CW) (hk : small k) (u : CW) (hu : small u)
+      (hit : FEq CW (cwPlus (at a b) u) (cwPlus (at i j) k)) =>
+    let left := packedByte load doc a b u packed col (line b lo hi) hu;
+    let right := packedByte load doc i j k packed column (line j top bottom) hk;
+    let same := cwNEq (cwPlus (at a b) u) (cwPlus (at i j) k) hit;
+    let x := pkCell w a (row b);
+    let y := pkCell w i (row j);
+    let bytes := add_cancel_r (add (cwN u) (mul four x)) (add (cwN k) (mul four y)) p
+      (eq_trans (eq_symm left) (eq_trans same right));
+    let cells := dq_uniq four x y (cwN u) (cwN k) hu hk bytes;
+    let rows := dq_uniq (cwN w) (cwN (row b)) (cwN (row j)) (cwN a) (cwN i) col column cells;
+    let cols := dr_uniq (cwN w) (cwN (row b)) (cwN (row j)) (cwN a) (cwN i) col column cells;
+    let shifted := congr Nat Nat (fun (r : Nat) => add r (cwN t)) (cwN (row b)) (cwN (row j)) rows;
+    let absolute := eq_trans (eq_symm (pkRestore t b lo)) (eq_trans shifted (pkRestore t j top));
+    apart (cwNInjective a i cols) (cwNInjective b j absolute)

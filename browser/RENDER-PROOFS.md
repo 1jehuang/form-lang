@@ -131,6 +131,48 @@ for distinct visible pixels, separation from the two publication fields,
 and the readback and disjointness laws of individual stores. This is not a
 proof of allocation, stable snapshots, or the parser and layout premises.
 
+### What `stableRam` proves about bytes
+
+`stableRam : StableRam` is a second required law on the generated
+`ArchTotal_rfStable`. It specializes the same successful, immediate path
+as `stableColors`, starting with a byte-valued map `m`. There is no
+arithmetic, countdown, single-store, expected-image or final-memory
+hypothesis. The statement is in [StableRam.form](StableRam.form).
+
+* `Carrier` uses `ULift` over the fixed points of the actual 64-bit
+  `swWord` normalization. Projection is injective. `cwArithmetic` proves
+  all the `FillArithmetic` laws for these words, including modular addition
+  and multiplication and saturating subtraction. `cwBits` uses the machine
+  operations, including a separate wrapping subtraction.
+* `Packed` requires a positive pixel base, a representable exclusive end
+  `base + 4 * width * height` and a representable `scroll + height`.
+  `packedSurface` and `packedLayout` derive the address and disjointness
+  laws rather than assuming them. This permits empty dimensions and does
+  not itself guarantee that the byte count fits the 32-bit notice field.
+* One successful trace supplies the canvas, the state after the seven
+  notice writes and painting, and the two publication writes on that state.
+  Form proves byte bounds through all those writes. `Retained` requires the
+  original eight-byte fields `Frame.reply`, `Doc.pixels`, `Doc.width` and
+  `Doc.height` to miss the notice and visible pixel writes. `retainedRead`
+  derives their preservation. Thus the committed bytes agree with
+  `pxPublished` reading the **painted** RAM, not just the entry snapshot.
+* For each visible coordinate whose four bytes miss the two publication
+  stores, `ramAddressExact` identifies the address `p` in natural numbers.
+  `RamPixel` gives `PixelRule` for the unmasked four-byte load of the final
+  map. The load is `65536*r + 256*g + b`, and the bytes at `p` through
+  `p+3` are respectively `b, g, r, 0`. The filtered rule is unconditional
+  at such points. The unculled rectangle and uniqueness conclusions still
+  take `DrawEnds`. `ramTransfer` carries the same answer to any `PxEffect`
+  producer at points with all four bytes outside its private writes.
+
+**Read model:** the reflected execution uses `cwSnapshot m` and `cwByte m`
+for earlier reads. The four preservation proofs are not a blanket proof
+that record, string, frame or document reads agree with live RAM. For
+example, a white clear that aliases `Doc.error` would change a live error
+reread. The law still needs the stated idle, command, error, name, solid
+draw and no-overlay premises. It does not derive them from HTML, prove
+the allocation, or execute all the instructions that produce the paint.
+
 ### Concrete store laws
 
 `PixelMemory.form` defines the observer laws for both checks. The canvas
@@ -144,8 +186,9 @@ lifted representation type.
 order and a zero fourth byte. `pxPalette` proves readback. `pxPointFrame`
 and `pxWideFrame` preserve a four-byte read across disjoint four- and
 eight-byte writes. These are statements about actual byte addresses, not
-just distinct starting pointers. The lifted `Av` operations here are not
-an instance of the entire `FillArithmetic` interface.
+just distinct starting pointers. The lifted `Av` operations alone do not
+satisfy the entire `FillArithmetic` interface. `BoundedRam` and
+`BoundedPublish` relate the bounded carrier to these same RAM operations.
 
 ## What actually linked?
 
@@ -495,9 +538,18 @@ Run from the repository root:
 
 ```sh
 python3 -B browser/build.py
-for root in Layout Raster Overflow Paint; do
-    ./form --check --architecture "$(cat browser/profile.pin)" "browser/$root.form"
-done
+python3 -B - <<'PY'
+from pathlib import Path
+import subprocess, tempfile
+from browser import build, proof_sources
+with tempfile.TemporaryDirectory() as tmp:
+    source = Path(tmp) / 'form'
+    proof_sources.snapshot(source)
+    pin = (build.HERE / 'profile.pin').read_text().strip()
+    report = subprocess.check_output([build.FORM, '--check', '--architecture',
+                                      pin, source / 'Display.form'], text=True)
+    build.renderer_receipts(report)
+PY
 awk '/^law / {print $2}' browser/Profile.form | sort -u | wc -l
 python3 -B -Werror browser/test_render_model.py -v
 python3 -B -Werror browser/test_overflow.py -v
@@ -522,6 +574,14 @@ The band tests mutate the crop packing, radius input, projection, inner
 right edge and fill height individually. A separate test removes a law and
 updates the byte digest while retaining the approved key. Form must reject
 the smaller job.
+
+The `Display` source seal includes transitive imports from `FormLang` and
+the kernel's word and access libraries. `proof_sources.py` stages these as
+ordinary siblings. The build uses `Display` to report the renderer terms,
+not to change the `Core`-first order or split the assembly set. Missing,
+repeated or axiom-dependent receipts block publication. Concrete controls
+change multiplication, stride, channel order, the last-byte observation and
+notice separation after refreshing the proposal.
 
 The entire production Form graph requires `2:PROFILE_SHA:CONTRACT_KEY` plus the
 ordered module list. The first digest covers the complete `Profile.form`,

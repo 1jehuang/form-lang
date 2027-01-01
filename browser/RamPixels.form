@@ -1,0 +1,74 @@
+# The address in the conclusion uses ordinary natural arithmetic. It is
+# not a projected machine pointer or a copy of the advancing loop cursor.
+def ramAddress (load : CW -> CW -> CW) (d i j : CW) : Nat :=
+  let w := cwN (load d (cwLit rWidth));
+  let row := natSub (cwN j) (cwN (load d (cwLit rScroll)));
+  add (cwN (load d (cwLit rPixels))) (mul four (add (cwN i) (mul w row)))
+
+theorem ramAddressExact (load : CW -> CW -> CW) (d i j : CW) (packed : Packed load d)
+    (col : cwLt i (load d (cwLit rWidth))) (top : FLe CW cwLt (load d (cwLit rScroll)) j)
+    (bottom : cwLt j (cwPlus (load d (cwLit rHeight)) (load d (cwLit rScroll)))) :
+    Eq Nat (cwN (fillAddress CW cwLit cwPlus cwSat cwTimes load d i j)) (ramAddress load d i j) :=
+  let scroll := load d (cwLit rScroll);
+  let h := load d (cwLit rHeight);
+  let w := cwN (load d (cwLit rWidth));
+  let p := cwN (load d (cwLit rPixels));
+  let row := cwSat j scroll;
+  let line := pkBottom h scroll (Packed_viewport load d packed) (cwLt row)
+    (cwOffset scroll j (cwPlus h scroll) top bottom);
+  eq_trans (packedAddress load d i j packed (lt_le (cwN i) w col) line)
+    (eq_congr (fun (r : Nat) => add p (mul four (add (cwN i) (mul w r)))) (cwSatN j scroll))
+
+# The very same unmasked natural load is the unique layer answer and the
+# color decomposed by PxChannels. The four equations observe out itself.
+def RamPixel (load equal : CW -> CW -> CW) (html body d i j paper : CW) (out : SpMap) (p : Nat) : Prop :=
+  let c := pxRead p out;
+  forall (Q : Prop), (PixelRule CW cwLit cwPlus cwSat cwLt load equal html body d i j paper (cwOf c) ->
+    Eq Nat (cwN (cwOf c)) c -> PxChannels out p c Q) -> Q
+
+theorem ramPixel (load equal : CW -> CW -> CW) (html body d i j paper : CW) (out : SpMap) (p : Nat)
+    (bytes : BlBytes out) (solid : PaintReady CW cwLit cwPlus cwSat cwLt load (cwOp swAnd) d)
+    (canvas : CanvasResult CW cwLit cwPlus cwSat cwLt load equal html body d paper)
+    (rule : PixelRule CW cwLit cwPlus cwSat cwLt load equal html body d i j paper (cwOf (pxRead p out))) :
+    RamPixel load equal html body d i j paper out p :=
+  let c := pxRead p out;
+  let exact := cwOfSmall c (pxReadBound out bytes p);
+  let source := canvasRGB CW cwLit cwPlus cwSat cwLt load equal html body d paper cwOrder canvas;
+  let result := PixelRule_filtered CW cwLit cwPlus cwSat cwLt load equal html body d i j paper (cwOf c) rule;
+  let rgb := layerRGB CW cwLit cwPlus cwSat cwLt load (cwOp swAnd) d i j paper (cwOf c) solid source result;
+  let fit := exact (fun (v : Nat) => Lt v (pow2 (mul eight three))) (cwFitsRGB (cwOf c) rgb);
+  fun (Q : Prop) (give : PixelRule CW cwLit cwPlus cwSat cwLt load equal html body d i j paper (cwOf c) ->
+      Eq Nat (cwN (cwOf c)) c -> PxChannels out p c Q) => pxObserved out bytes p fit Q (give rule exact)
+
+# The two publication fields must not overwrite the queried cell. No
+# condition mentions the colors of the old framebuffer or of the result.
+def RamPixels (load equal : CW -> CW -> CW) (html body f d paper : CW) (out : SpMap) : Prop :=
+  forall (i j : CW),
+    let p := fillAddress CW cwLit cwPlus cwSat cwTimes load d i j;
+    cwLt i (load d (cwLit rWidth)) -> FLe CW cwLt (load d (cwLit rScroll)) j ->
+    cwLt j (cwPlus (load d (cwLit rHeight)) (load d (cwLit rScroll))) ->
+    WideApart CW cwLit cwPlus cwLt (cwPlus f (cwLit rFrameOutput)) p ->
+    FDisjoint CW cwLit cwPlus cwLt (cwPlus (load f (cwLit rReply)) (cwLit rByteCount)) p ->
+    RamPixel load equal html body d i j paper out (ramAddress load d i j)
+
+theorem ramPixels (m : SpMap) (equal : CW -> CW -> CW) (html body f d paper : CW) (out : PxMem)
+    (packed : Packed (cwSnapshot m) d) (bytes : RamBytes out)
+    (solid : PaintReady CW cwLit cwPlus cwSat cwLt (cwSnapshot m) (cwOp swAnd) d)
+    (canvas : CanvasResult CW cwLit cwPlus cwSat cwLt (cwSnapshot m) equal html body d paper)
+    (view : ViewColors CW PxMem cwLit cwPlus cwSat cwTimes cwLt (cwSnapshot m) (cwStore four) (cwStore eight)
+      equal html body f d paper out) : RamPixels (cwSnapshot m) equal html body f d paper (out Nat) :=
+  let load := cwSnapshot m;
+  let at := fillAddress CW cwLit cwPlus cwSat cwTimes load d;
+  let slot := cwPlus f (cwLit rFrameOutput);
+  let count := cwPlus (load f (cwLit rReply)) (cwLit rByteCount);
+  fun (i j : CW) (col : cwLt i (load d (cwLit rWidth))) (top : FLe CW cwLt (load d (cwLit rScroll)) j)
+      (bottom : cwLt j (cwPlus (load d (cwLit rHeight)) (load d (cwLit rScroll))))
+      (pointer : WideApart CW cwLit cwPlus cwLt slot (at i j))
+      (size : FDisjoint CW cwLit cwPlus cwLt count (at i j)) =>
+    let p := at i j;
+    let layout := packedLayout load d i j packed col top bottom;
+    let point := FPoint_mk CW PxMem cwLit cwPlus cwSat cwTimes cwLt load (cwStore four) cwRead d i j
+      col top bottom layout (cwPointFrame p);
+    let rule := view cwRead i j point (cwPalette m p) (cwWideFrame p) pointer size;
+    ramAddressExact load d i j packed col top bottom (RamPixel load equal html body d i j paper (out Nat))
+      (ramPixel load equal html body d i j paper (out Nat) (cwN p) bytes solid canvas rule)

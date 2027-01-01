@@ -1,7 +1,6 @@
 """Corrupt private copies in memory. Never run a mutated executable."""
 from pathlib import Path
 import os
-import shutil
 import struct
 import tempfile
 import unittest
@@ -85,9 +84,7 @@ class NativeTest(unittest.TestCase):
         bad = self.changed(self.offset(self.core.base))
 
         def faulty_link(work, exe):
-            (work / 'form').mkdir()
-            for path in build.HERE.glob('*.form'):
-                shutil.copyfile(path, work / 'form' / path.name)
+            build.proof_sources.snapshot(work / 'form')
             exe.write_bytes(bad)
 
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:

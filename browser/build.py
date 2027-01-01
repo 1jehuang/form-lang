@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build a pinned Form browser, never regenerate or infer its contracts here."""
+from collections import Counter
 from hashlib import sha256
 from pathlib import Path
 import argparse
@@ -14,7 +15,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))  # Also when invoked with -I for guest staging.
 try:
-    from browser import document_proof, machine_proof, native
+    from browser import document_proof, machine_proof, native, proof_sources
 finally:
     sys.path.pop(0)
 
@@ -55,6 +56,25 @@ def bridge(directory, modules, source=HERE):
     (directory / 'bridge.h').write_text('\n'.join(rows) + '\n')
 
 
+RENDERER_CLAIMS = (
+    'ArchTotal_rfStable', 'ArchTotalProof_rfStable', 'ArchLaw_stableColors', 'stableImmediate',
+    'cwArithmetic', 'cwCountdown', 'cwReady', 'cwPalette', 'cwPointFrame', 'cwWideFrame',
+    'packedSurface', 'packedLayout', 'ramAddressExact', 'layerRGB', 'pxObserved',
+    'cwPaintBytes', 'cwCommitBytes', 'retainedPublication', 'cwPublication',
+    'ramPixel', 'ramPixels', 'ramTransfer', 'ramResult', 'stableRam', 'ArchLaw_stableRam',
+)
+
+
+def renderer_receipts(report):
+    """Require the positive, axiom-free checked terms, not just assembly."""
+    if 'axioms:' in report:
+        raise SystemExit('browser: unexpected architecture axiom dependency')
+    lines = Counter(report.splitlines())
+    for name in RENDERER_CLAIMS:
+        if lines[f'checked {name} by term'] != 1:
+            raise SystemExit(f'browser: missing or repeated renderer claim: {name}')
+
+
 def component(source, contracts, assembly):
     """Admit a whole v2 call closure. Never infer the profile from its sources."""
     pin = (contracts / 'profile.pin').read_text().strip()
@@ -69,21 +89,21 @@ def component(source, contracts, assembly):
         raise SystemExit(f'browser: invalid architecture or pin in {contracts}')
     (source / 'Profile.form').write_bytes(raw)
     assembly.mkdir()
+    # Select Display for diagnostics. The approved order and single joint
+    # assembly set (including Core first) are still fixed by the pin.
     result = subprocess.run([FORM, '--assembly-set', '--architecture', pin,
-                             source / 'Core.form', assembly],
+                             source / 'Display.form', assembly],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if result.returncode:
         raise SystemExit(result.stdout[-700:] + f'\nForm rejected the profile in {contracts}')
+    renderer_receipts(result.stdout)
     return {name: assembly / (name + '.s') for name in fields[1:]}
 
 
 def assemble(directory):
     # One private snapshot, one checked call graph, one emission per module.
     source = directory / 'form'
-    source.mkdir()
-    for path in HERE.glob('*.form'):
-        if path.name != 'Profile.form':
-            shutil.copyfile(path, source / path.name)
+    proof_sources.snapshot(source)
     objects = component(source, HERE, directory / 'assembly')
     bridge(directory, objects, source)
     return list(objects.values())

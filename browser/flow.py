@@ -5,13 +5,17 @@ Review the flows, cuts and assumptions independently before pinning. Form,
 not this translator, checks the sources against the reviewed profile.
 """
 
-import hashlib
 import operator
 import pathlib
 import re
 import sys
 from collections import Counter
 from dataclasses import dataclass
+
+if __package__:
+    from . import proof_sources
+else:
+    import proof_sources
 
 
 BINARY = {"+": "plus", "-": "sat", "-%": "wrap", "*": "mul", "/": "quot",
@@ -199,8 +203,6 @@ class Procedure:
 
 def _layouts(text, constants):
     text = re.sub(r"#.*", "", text)
-    if re.search(r"^import\s", text, re.M):
-        raise ValueError("nested layout imports are not supported")
     pattern = r"^layout (\w+)(?: at (\d+))? where\b(.*?)(?=^\S|\Z)"
     for name, origin, fields in re.findall(pattern, text, re.M | re.S):
         offset, alignment = int(origin or 0), 1
@@ -214,9 +216,12 @@ def _layouts(text, constants):
 
 
 def _module(path):
-    raw = path.read_bytes()
-    source = raw.decode()
-    digest = hashlib.sha256(path.stem.encode() + b"\0" + raw + b"\0")
+    digest, files = proof_sources.resolve(path.parent, path.stem)
+    source = files.pop(path.stem).decode()
+    direct = set(re.findall(r'(?m)^import (\w+)$', source))
+    for name in files.keys() - direct:
+        if re.search(rb'(?m)^(layout|bitlayout|word|mask|policy|dispatch|system)\s', files[name]):
+            raise ValueError(f"{path}: nested executable or layout import {name}")
     constants = {}
     headers = [line[2:] for line in source.splitlines() if line.startswith("# law ")]
     # These are independent claims, never inferred from the body or call graph.
@@ -232,16 +237,14 @@ def _module(path):
     for words in lines:
         if words[0] == "import" and len(words) == 2:
             stem = words[1]
-            data = path.with_name(f"{stem}.form").read_bytes()
-            digest.update(stem.encode() + b"\0" + data + b"\0")
-            _layouts(data.decode(), constants)
+            _layouts(files[stem].decode(), constants)
         elif words[:2] == ["system", "implements"] and len(words) == 3:
             break
         else:
             raise ValueError(f"{path}: expected a layout import or system implements PROFILE")
     else:
         raise ValueError(f"{path}: missing system implements PROFILE")
-    headers.insert(0, f"module {path.stem} {digest.hexdigest()}")
+    headers.insert(0, f"module {path.stem} {digest}")
     procs = []
     for words in lines:
         match words:
@@ -263,8 +266,8 @@ def _module(path):
 def candidate(modules: list[pathlib.Path]) -> str:
     """Return an unapproved v2 profile without a footer, in inventory order.
 
-    Supply ordinary system modules including all callees. Sibling layout
-    imports are resolved separately and must not import other modules.
+    Supply ordinary system modules including all callees. Layouts are
+    direct imports. The digest also binds all transitive proof imports.
     """
     if not modules:
         raise ValueError("expected at least one system module")

@@ -9,10 +9,12 @@ from pathlib import Path
 import re
 import struct
 import sys
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 try:
+    from browser import proof_sources
     from scripts.kernel import linked
 finally:
     sys.path.pop(0)
@@ -152,6 +154,13 @@ class Image:
 
 
 def source_inventory(directory, pin):
+    # Direct checkout inspection gets the same regular sibling files as a
+    # build. A private snapshot must stand entirely on its own.
+    if directory.resolve() == HERE:
+        with tempfile.TemporaryDirectory() as tmp:
+            staged = Path(tmp) / 'form'
+            proof_sources.snapshot(staged)
+            return source_inventory(staged, pin)
     profile = (directory / 'Profile.form').read_bytes()
     rows = profile.decode('ascii').splitlines()
     modules = [line.split()[1:] for line in rows if line.startswith('module ')]

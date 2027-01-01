@@ -1,0 +1,98 @@
+import CarrierWidth
+
+# Distance laws for unsigned addition and saturating subtraction. A larger
+# in-range endpoint witnesses that the successor has not wrapped.
+theorem wdBefore (a b c : Nat) (ab : Le a b) (bc : Lt b c) : Lt a c :=
+  le_trans (succ a) (succ b) c ab bc
+
+theorem wdSucc (i j : Nat) (jb : Lt j swBase) (ij : Lt i j) : Eq Nat (swAdd i one) (succ i) :=
+  cwWordId (succ i) (wdBefore (succ i) j swBase ij jb)
+
+theorem wdNext (i j : Nat) (jb : Lt j swBase) (ij : Lt i j) : Lt i (swAdd i one) :=
+  eq_subst (Lt i) (eq_symm (wdSucc i j jb ij)) (le_refl i)
+
+theorem wdDiscrete (i j : Nat) (jb : Lt j swBase) (ij : Lt i j) : Le (swAdd i one) j :=
+  eq_subst (fun (t : Nat) => Le t j) (eq_symm (wdSucc i j jb ij)) ij
+
+theorem wdDecrease (i j : Nat) (jb : Lt j swBase) (ij : Lt i j) :
+    Lt (natSub j (swAdd i one)) (natSub j i) :=
+  let d := natSub j (succ i);
+  let step := le_sub_of_add (succ d) j i (eq_trans (succ_add i d) (sub_add_le (succ i) j ij));
+  eq_subst (fun (t : Nat) => Lt (natSub j t) (natSub j i)) (eq_symm (wdSucc i j jb ij))
+    (le_of_eq (succ d) (natSub j i) (eq_symm step))
+
+# Restore the common origin a after incrementing the distance from a.
+theorem wdSuccSum (a i : Nat) (ai : Le a i) : Eq Nat (add (succ (natSub i a)) a) (succ i) :=
+  eq_trans (succ_add a (natSub i a)) (eq_congr succ (sub_add_le a i ai))
+
+theorem wdShift (a i : Nat) (ai : Le a i) (inc : Lt i (swAdd i one)) :
+    Eq Nat (natSub (swAdd i one) a) (swAdd (natSub i a) one) :=
+  let j := swAdd i one;
+  let jb := cwWordBound (add i one);
+  let d := natSub i a;
+  let dj := wdBefore d i j (sub_le a i) inc;
+  let step := eq_trans (wdSuccSum a i ai) (eq_symm (wdSucc i j jb inc));
+  eq_trans (le_sub_of_add (succ d) j a step) (eq_symm (wdSucc d j jb dj))
+
+theorem wdOffset (a i j : Nat) (ai : Le a i) (ij : Lt i j) : Lt (natSub i a) (natSub j a) :=
+  let aj := le_trans a i j ai (lt_le i j ij);
+  add_le_cancel_r (succ (natSub i a)) (natSub j a) a
+    (rw_le (succ i) j (add (succ (natSub i a)) a) (add (natSub j a) a)
+      (eq_symm (wdSuccSum a i ai)) (eq_symm (sub_add_le a j aj)) ij)
+
+# A nonempty step fitting in the distance rules out saturation at zero.
+theorem wdRoom (i j c : Nat) (le : Le c (natSub j i)) (nz : Not (Eq Nat c zero)) : Le (add i c) j :=
+  lt_or_le i j (Le (add i c) j)
+    (fun (ij : Lt i j) => rw_le (add c i) (add (natSub j i) i) (add i c) j
+      (add_comm c i) (sub_add_le i j (lt_le i j ij)) (add_le_add_r c (natSub j i) le i))
+    (fun (ji : Le j i) => nz (le_antisymm c zero (eq_subst (Le c) (sub_eq_zero i j ji) le)
+      (le_zero c)) (Le (add i c) j))
+
+theorem wdPositive (i j c : Nat) (jb : Lt j swBase) (le : Le c (natSub j i))
+    (nz : Not (Eq Nat c zero)) : Lt i (swAdd i c) :=
+  let fit := wdBefore (add i c) j swBase (wdRoom i j c le nz) jb;
+  let pos := lt_or_le zero c (Lt zero c) (fun (h : Lt zero c) => h)
+    (fun (h : Le c zero) => nz (le_antisymm c zero h (le_zero c)) (Lt zero c));
+  eq_subst (Lt i) (eq_symm (cwWordId (add i c) fit)) (add_le_add_l one c i pos)
+
+# Clipping cannot increase a value, even if the endpoint is unbounded.
+theorem wdWordLe (n : Nat) : Le (swWord n) n :=
+  lt_or_le n swBase (Le (swWord n) n)
+    (fun (h : Lt n swBase) => le_of_eq (swWord n) n (cwWordId n h))
+    (fun (h : Le swBase n) => le_trans (swWord n) swBase n (lt_le (swWord n) swBase (cwWordBound n)) h)
+
+theorem wdBounded (i j c : Nat) (le : Le c (natSub j i)) (inc : Lt i (swAdd i c)) : Le (swAdd i c) j :=
+  let clipped := wdWordLe (add i c);
+  let growth := le_trans (succ i) (swAdd i c) (add i c) inc clipped;
+  let nz := fun (e : Eq Nat c zero) => lt_irrefl i Falsity (e (fun (t : Nat) => Lt i (add i t)) growth);
+  le_trans (swAdd i c) (add i c) j clipped (wdRoom i j c le nz)
+
+# The binary split of i+c has no upper limb if c < p and the lower limb
+# exceeds i. Otherwise i+p <= lo+p*q = i+c contradicts c < p.
+theorem wdSplit (i c p lo : Nat) (cp : Lt c p) (il : Lt i lo) (q : Nat) :
+    Eq Nat (add i c) (add lo (mul p q)) -> Eq Nat lo (add i c) :=
+  nat_cases q (fun (k : Nat) => Eq Nat (add i c) (add lo (mul p k)) -> Eq Nat lo (add i c))
+    (fun (e : Eq Nat (add i c) lo) => eq_symm e)
+    (fun (k : Nat) (e : Eq Nat (add i c) (add lo (mul p (succ k)))) =>
+      let big := add_le_add i lo p (mul p (succ k)) (lt_le i lo il) (le_add_l (mul p k) p);
+      not_lt_le c p cp (add_le_cancel_l p c i (eq_subst (Le (add i p)) (eq_symm e) big))
+        (Eq Nat lo (add i c)))
+
+# Both the identity and low-limb branches of swClip preserve this sum.
+theorem wdClip (i c k : Nat) (a : N) (v : Eq Nat (val a) (add i c)) (cp : Lt c (pow2 k)) (flag : Bit) :
+    Lt i (val (pick (N -> N) flag (fun (b : N) => b) (lowK k) a)) ->
+    Eq Nat (val (pick (N -> N) flag (fun (b : N) => b) (lowK k) a)) (add i c) :=
+  let cut := fun (b : Bit) => val (pick (N -> N) b (fun (x : N) => x) (lowK k) a);
+  bitInd (fun (b : Bit) => Lt i (cut b) -> Eq Nat (cut b) (add i c))
+    (fun (h : Lt i (val a)) => v)
+    (fun (h : Lt i (val (lowK k a))) => wdSplit i c (pow2 k) (val (lowK k a)) cp h
+      (val (shrK k a)) (v (fun (t : Nat) => Eq Nat t (add (val (lowK k a)) (mul (pow2 k) (val (shrK k a)))))
+        (split_sound k a))) flag
+
+theorem wdUnwrap (i c : Nat) (cb : Lt c swBase) (inc : Lt i (swAdd i c)) : Eq Nat (swAdd i c) (add i c) :=
+  let a := swBits (add i c);
+  wdClip i c swWidth a (sw_bits_val (add i c)) cb (leb (nlen a) swWidth) inc
+
+theorem wdCancel (i c : Nat) (cb : Lt c swBase) (inc : Lt i (swAdd i c)) :
+    Eq Nat (natSub (swAdd i c) i) c :=
+  le_sub_of_add c (swAdd i c) i (eq_trans (add_comm c i) (eq_symm (wdUnwrap i c cb inc)))

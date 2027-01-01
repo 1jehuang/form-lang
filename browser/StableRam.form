@@ -1,0 +1,65 @@
+# A successful render produces one paint state and canvas for every
+# coordinate. The two stores are evaluated on the paint state, not the
+# initial snapshot. The same postcondition consumes the loaded effect.
+def RamResult (m : SpMap) (equal : CW -> CW -> CW) (html body f d ret : CW) (out : PxMem) : Prop :=
+  let load := cwSnapshot m;
+  forall (Q : Prop), (forall (paper : CW) (paint : PxMem),
+    FEq CW ret (cwLit rOne) -> CanvasResult CW cwLit cwPlus cwSat cwLt load equal html body d paper ->
+    RamPaint m equal html body f d paint -> RamBytes paint -> RamBytes out ->
+    Eq SpMap (out Nat) (pxPublished (cwN f) (cwN d) (paint Nat)) ->
+    RamPixels load equal html body f d paper (out Nat) ->
+    PxConsumer (cwN f) (cwN d) (paint Nat) (RamDelivered load equal html body f d paper) -> Q) -> Q
+
+theorem ramResult (m : SpMap) (equal : CW -> CW -> CW) (html body f d : CW)
+    (bytes : BlBytes m) (packed : Packed (cwSnapshot m) d) (apart : Retained m f d)
+    (solid : PaintReady CW cwLit cwPlus cwSat cwLt (cwSnapshot m) (cwOp swAnd) d)
+    (paint : PxMem) (trace : RamPaint m equal html body f d paint) :
+    RamResult m equal html body f d (cwLit rOne) (cwCommit m f d paint) :=
+  let load := cwSnapshot m;
+  let out := cwCommit m f d paint;
+  let done := cwPaintBytes m equal html body f d paint bytes trace;
+  let result := cwCommitBytes m f d paint done;
+  let end := trans SpMap (out Nat) (cwPublished f d (paint Nat)) (pxPublished (cwN f) (cwN d) (paint Nat))
+    (retainedPublication m f d equal html body paint apart trace)
+    (cwPublication f d (paint Nat) (blWords (paint Nat) done));
+  let colors := publishedColors CW PxMem cwLit cwPlus cwSat cwTimes cwLt load (cwStore four) (cwStore eight)
+    (cwOp swAnd) equal html body f d (cwPrepared m f d) paint cwArithmetic solid trace;
+  let scan := CanvasResult CW cwLit cwPlus cwSat cwLt load equal html body d;
+  let view := ViewColors CW PxMem cwLit cwPlus cwSat cwTimes cwLt load (cwStore four) (cwStore eight) equal html body f d;
+  let ok := FEq CW (cwLit rOne) (cwLit rOne);
+  fun (Q : Prop) (give : forall (paper : CW) (s : PxMem), ok -> scan paper ->
+      RamPaint m equal html body f d s -> RamBytes s -> RamBytes out ->
+      Eq SpMap (out Nat) (pxPublished (cwN f) (cwN d) (s Nat)) -> RamPixels load equal html body f d paper (out Nat) ->
+      PxConsumer (cwN f) (cwN d) (s Nat) (RamDelivered load equal html body f d paper) -> Q) =>
+    colors Q (fun (paper : CW) (success : ok) (canvas : scan paper) (witness : view paper out) =>
+      let pixels := ramPixels m equal html body f d paper out packed result solid canvas witness;
+      give paper paint success canvas trace done result end pixels
+        (ramTransfer load equal html body f d paper (paint Nat) (out Nat) end pixels))
+
+# The remaining inputs describe the starting RAM, record class, placement,
+# and literal/key convention. No arithmetic, decrement, layout monotonicity,
+# pixel-readback, endpoint agreement or color premise is taken from a caller.
+def StableRam : Prop :=
+  forall (m : SpMap) (equal : CW -> CW -> CW) (disabled readonly missing basic html body f d : CW),
+    let load := cwSnapshot m;
+    BlBytes m -> Packed load d -> Retained m f d ->
+    PlainOp CW cwLit (load f (cwLit rFrameOp)) -> FEq CW (load d (cwLit rDocError)) (cwLit rZero) ->
+    RamIdle m f d -> Eager CW cwLit load f -> NoOverlay CW cwLit load f ->
+    CanvasNames CW cwLit cwPlus cwSat load equal (cwByte m) html body d ->
+    PaintReady CW cwLit cwPlus cwSat cwLt load (cwOp swAnd) d ->
+    stableExec ArchTotal_rfStable CW PxMem cwLit cwBits cwPlus cwSat cwTimes cwLt load
+      (cwStore four) (cwStore eight) (cwStore one) (cwByte m) disabled readonly missing basic html body f d
+      (RamResult m equal html body f d) (pxMem m)
+
+theorem stableRam : StableRam :=
+  fun (m : SpMap) (equal : CW -> CW -> CW) (disabled readonly missing basic html body f d : CW)
+      (bytes : BlBytes m) (packed : Packed (cwSnapshot m) d) (apart : Retained m f d)
+      (plain : PlainOp CW cwLit (cwSnapshot m f (cwLit rFrameOp)))
+      (good : FEq CW (cwSnapshot m d (cwLit rDocError)) (cwLit rZero))
+      (idle : RamIdle m f d) (now : Eager CW cwLit (cwSnapshot m) f) (off : NoOverlay CW cwLit (cwSnapshot m) f)
+      (keys : CanvasNames CW cwLit cwPlus cwSat (cwSnapshot m) equal (cwByte m) html body d)
+      (solid : PaintReady CW cwLit cwPlus cwSat cwLt (cwSnapshot m) (cwOp swAnd) d) =>
+    stableImmediate CW PxMem cwLit cwBits cwPlus cwSat cwTimes cwLt (cwSnapshot m)
+      (cwStore four) (cwStore eight) (cwStore one) (cwByte m) equal disabled readonly missing basic html body f d
+      (pxMem m) plain good (cwIdle m f d idle) now (cwReady m equal html body f d packed keys solid off)
+      (RamResult m equal html body f d) (ramResult m equal html body f d bytes packed apart solid)

@@ -1,18 +1,20 @@
-# Invert one step of the second derivation. The observer K sees either
-# the terminal color or the output of a derivation for the exact suffix.
-# Folding that view back to Layers supplies the suffix at the next step.
-theorem layersUnique (V : Type1) (z : V) (next prev : V -> V) (covers : V -> Prop)
-    (ink : V -> V) (first count paper a b : V)
-    (h1 : Layers V z next prev covers ink first count paper a)
-    (h2 : Layers V z next prev covers ink first count paper b) : FEq V a b :=
+# A one-step view exposes the output to an arbitrary observer K. In either
+# live branch the observer receives a Layers proof for the exact suffix.
+def LayerView (V : Type1) (z : V) (next prev : V -> V) (covers : V -> Prop)
+    (ink : V -> V) (p i c u : V) : Prop :=
+  let more := FNot (FEq V i z);
+  let suffix := Layers V z next prev covers ink (next p) (prev i);
+  forall (K : V -> Prop), (FEq V i z -> K c) ->
+    (more -> FNot (covers p) -> forall (v : V), suffix c v -> K v) ->
+    (more -> covers p -> forall (v : V), suffix (ink p) v -> K v) -> K u
+
+# Both live cases of inversion fold the suffix view back into Layers.
+theorem layersFold (V : Type1) (z : V) (next prev : V -> V) (covers : V -> Prop)
+    (ink : V -> V) (p i c u : V) (h : LayerView V z next prev covers ink p i c u) :
+    Layers V z next prev covers ink p i c u :=
   let live := fun (i : V) => FNot (FEq V i z);
   let run := Layers V z next prev covers ink;
-  let all := fun (p i c : V) (K : V -> Prop) => forall (u : V), run p i c u -> K u;
-  let keep := fun (p i c : V) (K : V -> Prop) => live i -> FNot (covers p) -> all (next p) (prev i) c K;
-  let paint := fun (p i : V) (K : V -> Prop) => live i -> covers p -> all (next p) (prev i) (ink p) K;
-  let view := fun (p i c u : V) => forall (K : V -> Prop),
-    (FEq V i z -> K c) -> keep p i c K -> paint p i K -> K u;
-  let fold := fun (p i c u : V) (h : view p i c u) (P : V -> V -> V -> V -> Prop)
+  fun (P : V -> V -> V -> V -> Prop)
       (e : forall (q j d : V), FEq V j z -> P q j d d)
       (s : forall (q j d v : V), live j -> FNot (covers q) -> P (next q) (prev j) d v -> P q j d v)
       (r : forall (q j d v : V), live j -> covers q -> P (next q) (prev j) (ink q) v -> P q j d v) =>
@@ -20,8 +22,20 @@ theorem layersUnique (V : Type1) (z : V) (next prev : V -> V) (covers : V -> Pro
       (fun (m : live i) (no : FNot (covers p)) (v : V) (t : run (next p) (prev i) c v) =>
         s p i c v m no (t P e s r))
       (fun (m : live i) (yes : covers p) (v : V) (t : run (next p) (prev i) (ink p) v) =>
-        r p i c v m yes (t P e s r));
-  let inspect := fun (p i c u : V) (h : run p i c u) => h view
+        r p i c v m yes (t P e s r))
+
+theorem layersInvert (V : Type1) (z : V) (next prev : V -> V) (covers : V -> Prop)
+    (ink : V -> V) (first count paper color : V)
+    (h : Layers V z next prev covers ink first count paper color) :
+    LayerView V z next prev covers ink first count paper color :=
+  let live := fun (i : V) => FNot (FEq V i z);
+  let run := Layers V z next prev covers ink;
+  let all := fun (p i c : V) (K : V -> Prop) => forall (u : V), run p i c u -> K u;
+  let keep := fun (p i c : V) (K : V -> Prop) => live i -> FNot (covers p) -> all (next p) (prev i) c K;
+  let paint := fun (p i : V) (K : V -> Prop) => live i -> covers p -> all (next p) (prev i) (ink p) K;
+  let view := LayerView V z next prev covers ink;
+  let fold := layersFold V z next prev covers ink;
+  h view
     (fun (q j d : V) (end : FEq V j z) (K : V -> Prop) (e : FEq V j z -> K d)
         (s : keep q j d K) (r : paint q j K) => e end)
     (fun (q j d v : V) (m : live j) (no : FNot (covers q)) (t : view (next q) (prev j) d v)
@@ -29,8 +43,17 @@ theorem layersUnique (V : Type1) (z : V) (next prev : V -> V) (covers : V -> Pro
       s m no v (fold (next q) (prev j) d v t))
     (fun (q j d v : V) (m : live j) (yes : covers q) (t : view (next q) (prev j) (ink q) v)
         (K : V -> Prop) (e : FEq V j z -> K d) (s : keep q j d K) (r : paint q j K) =>
-      r m yes v (fold (next q) (prev j) (ink q) v t));
-  let unique := fun (p i c u : V) => all p i c (FEq V u);
+      r m yes v (fold (next q) (prev j) (ink q) v t))
+
+# Induct on the first derivation and invert one step of the second.
+theorem layersUnique (V : Type1) (z : V) (next prev : V -> V) (covers : V -> Prop)
+    (ink : V -> V) (first count paper a b : V)
+    (h1 : Layers V z next prev covers ink first count paper a)
+    (h2 : Layers V z next prev covers ink first count paper b) : FEq V a b :=
+  let live := fun (i : V) => FNot (FEq V i z);
+  let run := Layers V z next prev covers ink;
+  let inspect := layersInvert V z next prev covers ink;
+  let unique := fun (p i c u : V) => forall (v : V), run p i c v -> FEq V u v;
   h1 unique
     (fun (p i c : V) (end : FEq V i z) (v : V) (other : run p i c v) =>
       inspect p i c v other (FEq V c) (fun (done : FEq V i z) => fRefl V c)
@@ -49,17 +72,23 @@ theorem layersUnique (V : Type1) (z : V) (next prev : V -> V) (covers : V -> Pro
     b h2
 
 # Canvas stops at a hit. Only the ineligible case has a suffix to fold.
-theorem canvasUnique (V : Type1) (z white : V) (next prev fill : V -> V) (eligible : V -> Prop)
-    (first count a b : V)
-    (h1 : CanvasScan V z white next prev fill eligible first count a)
-    (h2 : CanvasScan V z white next prev fill eligible first count b) : FEq V a b :=
+def CanvasView (V : Type1) (z white : V) (next prev fill : V -> V) (eligible : V -> Prop)
+    (p i u : V) : Prop :=
+  let more := FNot (FEq V i z);
+  let suffix := CanvasScan V z white next prev fill eligible (next p) (prev i);
+  forall (K : V -> Prop), (FEq V i z -> K white) ->
+    (more -> eligible p -> K (fill p)) ->
+    (more -> FNot (eligible p) -> forall (v : V), suffix v -> K v) -> K u
+
+theorem canvasInvert (V : Type1) (z white : V) (next prev fill : V -> V) (eligible : V -> Prop)
+    (first count color : V) (h : CanvasScan V z white next prev fill eligible first count color) :
+    CanvasView V z white next prev fill eligible first count color :=
   let live := fun (i : V) => FNot (FEq V i z);
   let scan := CanvasScan V z white next prev fill eligible;
   let all := fun (p i : V) (K : V -> Prop) => forall (u : V), scan p i u -> K u;
   let found := fun (p i : V) (K : V -> Prop) => live i -> eligible p -> K (fill p);
   let skip := fun (p i : V) (K : V -> Prop) => live i -> FNot (eligible p) -> all (next p) (prev i) K;
-  let view := fun (p i u : V) => forall (K : V -> Prop),
-    (FEq V i z -> K white) -> found p i K -> skip p i K -> K u;
+  let view := CanvasView V z white next prev fill eligible;
   let fold := fun (p i u : V) (h : view p i u) (P : V -> V -> V -> Prop)
       (e : forall (q j : V), FEq V j z -> P q j white)
       (f : forall (q j : V), live j -> eligible q -> P q j (fill q))
@@ -67,15 +96,23 @@ theorem canvasUnique (V : Type1) (z white : V) (next prev fill : V -> V) (eligib
     h (P p i) (e p i) (f p i)
       (fun (m : live i) (no : FNot (eligible p)) (v : V) (t : scan (next p) (prev i) v) =>
         s p i v m no (t P e f s));
-  let inspect := fun (p i u : V) (h : scan p i u) => h view
+  h view
     (fun (q j : V) (end : FEq V j z) (K : V -> Prop) (e : FEq V j z -> K white)
         (f : found q j K) (s : skip q j K) => e end)
     (fun (q j : V) (m : live j) (yes : eligible q) (K : V -> Prop) (e : FEq V j z -> K white)
         (f : found q j K) (s : skip q j K) => f m yes)
     (fun (q j v : V) (m : live j) (no : FNot (eligible q)) (t : view (next q) (prev j) v)
         (K : V -> Prop) (e : FEq V j z -> K white) (f : found q j K) (s : skip q j K) =>
-      s m no v (fold (next q) (prev j) v t));
-  let unique := fun (p i u : V) => all p i (FEq V u);
+      s m no v (fold (next q) (prev j) v t))
+
+theorem canvasUnique (V : Type1) (z white : V) (next prev fill : V -> V) (eligible : V -> Prop)
+    (first count a b : V)
+    (h1 : CanvasScan V z white next prev fill eligible first count a)
+    (h2 : CanvasScan V z white next prev fill eligible first count b) : FEq V a b :=
+  let live := fun (i : V) => FNot (FEq V i z);
+  let scan := CanvasScan V z white next prev fill eligible;
+  let inspect := canvasInvert V z white next prev fill eligible;
+  let unique := fun (p i u : V) => forall (v : V), scan p i v -> FEq V u v;
   h1 unique
     (fun (p i : V) (end : FEq V i z) (v : V) (other : scan p i v) =>
       inspect p i v other (FEq V white) (fun (done : FEq V i z) => fRefl V white)

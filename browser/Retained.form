@@ -1,0 +1,143 @@
+# The initial physical footprint of one publication load. Machine addition
+# selects each base, then SystemRam walks a natural, nonwrapping byte span.
+def RetainApart (p n : Nat) (a : CW) : Prop :=
+  forall (i : Nat), Lt i eight -> SrOutside (add p i) (cwN a) n
+
+def RetainPixels (m : SpMap) (d : CW) (p : Nat) : Prop :=
+  let load := cwSnapshot m;
+  let top := load d (cwLit rScroll);
+  forall (x y : CW), cwLt x (load d (cwLit rWidth)) -> FLe CW cwLt top y ->
+    cwLt y (cwPlus top (load d (cwLit rHeight))) ->
+    RetainApart p four (fillAddress CW cwLit cwPlus cwSat cwTimes load d x y)
+
+def retainAddr (base : CW) (field : RenderWord) : Nat := swAdd (cwN base) (cwN (cwLit field))
+
+def RetainField (m : SpMap) (d r base : CW) (field : RenderWord) : Prop :=
+  let p := retainAddr base field;
+  let slot := fun (n : Nat) (off : RenderWord) => RetainApart p n (cwPlus r (cwLit off));
+  forall (Q : Prop), (RetainPixels m d p -> slot four 0x4 -> slot four 0x8 ->
+    slot four 0x14 -> slot four 0x18 -> slot four rEditing ->
+    slot one rNoticeSize -> slot one rStatus -> Q) -> Q
+
+# Exactly the four inputs of rfPublish, not a disjointness premise for
+# every field in the document or any assumption on post-paint memory.
+def Retained (m : SpMap) (f d : CW) : Prop :=
+  let field := RetainField m d (cwSnapshot m f (cwLit rReply));
+  forall (Q : Prop), (field f rReply -> field d rPixels -> field d rWidth -> field d rHeight -> Q) -> Q
+
+def Retains (m : SpMap) (p : Nat) (s : PxMem) : Prop :=
+  Eq Nat (srLoad m p eight) (srLoad (s Nat) p eight)
+
+theorem retainStart (m : SpMap) (p : Nat) : Retains m p (pxMem m) := eq_refl (srLoad m p eight)
+
+theorem retainStore {s : PxMem} {n : Nat} {a : CW} (m : SpMap) (p : Nat) (v : CW)
+    (apart : RetainApart p n a) (before : Retains m p s) : Retains m p (cwStore n a v s) :=
+  let t := s Nat;
+  let u := srStore t (cwN a) n (cwN v);
+  let same := bdLocal u t p eight (fun (i : Nat) (hi : Lt i eight) =>
+    srStore_outside t (add p i) n (cwN a) (cwN v) (apart i hi));
+  symm Nat (srLoad u p eight) (srLoad t p eight) same (Eq Nat (srLoad m p eight)) before
+
+# Both folds use the same visible-address premise. The clear visits whole
+# rows, while each emitted record is cropped by the clipped-fill theorem.
+theorem retainPaint (m : SpMap) (d : CW) (p : Nat) (apart : RetainPixels m d p)
+    (equal : CW -> CW -> CW) (html body : CW) (s out : PxMem)
+    (trace : Painted CW PxMem cwLit cwPlus cwSat cwTimes cwLt (cwSnapshot m) (cwStore four)
+      equal html body d s out) (init : Retains m p s) : Retains m p out :=
+  let load := cwSnapshot m;
+  let z := cwLit rZero;
+  let unit := cwLit rOne;
+  let top := load d (cwLit rScroll);
+  let width := load d (cwLit rWidth);
+  let height := load d (cwLit rHeight);
+  let bottom := cwPlus top height;
+  let at := fillAddress CW cwLit cwPlus cwSat cwTimes load d;
+  let visible := DrawVisible CW cwLit cwPlus cwLt load top bottom;
+  let draw := SolidPixels CW PxMem cwLit cwPlus cwSat cwTimes cwLt load (cwStore four) d;
+  let le := FLe CW cwLt;
+  let I := Retains m p;
+  trace (I out) (fun (color : CW) (clear : PxMem)
+      (canvas : CanvasResult CW cwLit cwPlus cwSat cwLt load equal html body d color)
+      (screen : FillScreen CW PxMem cwLit cwPlus cwSat cwTimes cwLt load (cwStore four) d color s clear)
+      (list : PaintDraws CW PxMem cwLit cwPlus cwSat cwTimes cwLt load (cwStore four) d clear out) =>
+    let keep := fKeep CW PxMem unit cwPlus cwLt cwOrder cwNext I;
+    let pixel := fun (j i : CW) (u v : PxMem) => FEq PxMem (cwStore four (at i j) color u) v;
+    let row := fun (j : CW) => FSpan CW PxMem (fun (i : CW) => cwPlus i unit) cwLt (pixel j) width z;
+    let start := keep top bottom row
+      (fun (j : CW) (u v : PxMem) (lo : le top j) (hi : cwLt j bottom) (line : row j u v) =>
+        keep z width (pixel j)
+          (fun (i : CW) (a b : PxMem) (first : le z i) (col : cwLt i width)
+              (store : pixel j i a b) (ok : I a) =>
+            store I (@retainStore a four (at i j) m p color (apart i j col lo hi) ok)) u v line) s clear screen init;
+    list (fun (q k : CW) (u v : PxMem) => I u -> I v)
+      (fun (q k : CW) (u : PxMem) (end : FEq CW k z) (ok : I u) => ok)
+      (fun (q k : CW) (u v : PxMem) (live : FNot (FEq CW k z)) (no : FNot (visible q))
+          (tail : I u -> I v) => tail)
+      (fun (q k : CW) (u mid v : PxMem) (live : FNot (FEq CW k z)) (yes : visible q)
+          (pixels : draw q u mid) (tail : I mid -> I v) (ok : I u) =>
+        let x := load q (cwLit rDrawX);
+        let y := load q (cwLit rDrawY);
+        let w := load q (cwLit rDrawW);
+        let h := load q (cwLit rDrawH);
+        let rgb := load (load q (cwLit rDrawNode)) (cwLit rNodeFill);
+        tail (fKeepClipped CW PxMem cwLit cwPlus cwSat cwTimes cwLt load (cwStore four) d
+          x y w h rgb u mid cwArithmetic pixels I
+          (fun (i j : CW) (t : PxMem) (dx : le x i) (inW : cwLt (cwSat i x) w)
+              (dy : le y j) (inH : cwLt (cwSat j y) h) (col : cwLt i width)
+              (lo : le top j) (hi : cwLt j (cwPlus height top)) (before : I t) =>
+            @retainStore t four (at i j) m p rgb (apart i j col lo (cwComm height top (cwLt j) hi)) before) ok)) start)
+
+# Chain the four header stores, editing flag and two terminators before
+# passing the protected eight-byte load to the paint invariant.
+theorem retainedRead (m : SpMap) (d r : CW) (equal : CW -> CW -> CW) (html body : CW) (out : PxMem)
+    (trace : Painted CW PxMem cwLit cwPlus cwSat cwTimes cwLt (cwSnapshot m) (cwStore four) equal html body d
+      (noticeOut CW PxMem cwLit cwPlus (cwSnapshot m) (cwStore four) (cwStore one) d r (pxMem m)) out)
+    (base : CW) (field : RenderWord) (apart : RetainField m d r base field) :
+    FEq CW (cwSnapshot m base (cwLit field)) (cwSnapshot (out Nat) base (cwLit field)) :=
+  let p := retainAddr base field;
+  let addr := fun (off : RenderWord) => cwPlus r (cwLit off);
+  let get := fun (off : RenderWord) => cwSnapshot m d (cwLit off);
+  let z := cwLit rZero;
+  let s := noticeOut CW PxMem cwLit cwPlus (cwSnapshot m) (cwStore four) (cwStore one) d r (pxMem m);
+  let same := apart (Retains m p out)
+    (fun (screen : RetainPixels m d p)
+        (top : RetainApart p four (addr 0x4)) (bottom : RetainApart p four (addr 0x8))
+        (nodes : RetainApart p four (addr 0x14)) (draws : RetainApart p four (addr 0x18))
+        (edit : RetainApart p four (addr rEditing)) (title : RetainApart p one (addr rNoticeSize))
+        (status : RetainApart p one (addr rStatus)) =>
+      let a := retainStore m p (get rScroll) top (retainStart m p);
+      let b := retainStore m p (get 0x70) bottom a;
+      let c := retainStore m p (get 0x10) nodes b;
+      let e := retainStore m p (get rLength) draws c;
+      let init := retainStore m p z status (retainStore m p z title (retainStore m p z edit e));
+      retainPaint m d p screen equal html body s out trace init);
+  fun (P : CW -> Prop) => same (fun (x : Nat) => P (cwOf x))
+
+# Transport all four read values, without requiring an extensional
+# equality between the two snapshots or the two lifted memories.
+theorem retainReplace {r p w h s q x y : CW} (commit : CW -> CW -> CW -> CW -> SpMap)
+    (reply : FEq CW r s) (pointer : FEq CW p q) (width : FEq CW w x) (height : FEq CW h y) :
+    Eq SpMap (commit r p w h) (commit s q x y) :=
+  let goal := Eq SpMap (commit r p w h);
+  reply (fun (a : CW) => goal (commit a q x y))
+    (pointer (fun (a : CW) => goal (commit r a x y))
+      (width (fun (a : CW) => goal (commit r p a y))
+        (height (fun (a : CW) => goal (commit r p w a)) (eq_refl (commit r p w h)))))
+
+theorem retainedPublication (m : SpMap) (f d : CW) (equal : CW -> CW -> CW) (html body : CW) (out : PxMem)
+    (apart : Retained m f d)
+    (trace : Painted CW PxMem cwLit cwPlus cwSat cwTimes cwLt (cwSnapshot m) (cwStore four) equal html body d
+      (noticeOut CW PxMem cwLit cwPlus (cwSnapshot m) (cwStore four) (cwStore one)
+        d (cwSnapshot m f (cwLit rReply)) (pxMem m)) out) :
+    Eq SpMap (published CW PxMem cwLit cwPlus cwTimes (cwSnapshot m) (cwStore four) (cwStore eight) f d out Nat)
+      (cwPublished f d (out Nat)) :=
+  let r := cwSnapshot m f (cwLit rReply);
+  let guard := RetainField m d r;
+  let read := retainedRead m d r equal html body out trace;
+  let commit := fun (reply pixels w h : CW) =>
+    let pointer := cwStore eight (cwPlus f (cwLit rFrameOutput)) pixels out;
+    cwStore four (cwPlus reply (cwLit rByteCount)) (cwTimes (cwTimes w h) (cwLit rPixelBytes)) pointer Nat;
+  let old := published CW PxMem cwLit cwPlus cwTimes (cwSnapshot m) (cwStore four) (cwStore eight) f d out Nat;
+  apart (Eq SpMap old (cwPublished f d (out Nat)))
+    (fun (a : guard f rReply) (b : guard d rPixels) (c : guard d rWidth) (e : guard d rHeight) =>
+      retainReplace commit (read f rReply a) (read d rPixels b) (read d rWidth c) (read d rHeight e))

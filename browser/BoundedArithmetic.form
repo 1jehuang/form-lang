@@ -1,0 +1,98 @@
+import BoundedOps
+
+# Lift the actual SystemWord and Nat distance theorems through an injective
+# representation. In particular, no equality of arbitrary functions at the
+# phantom argument is needed, and words beyond the machine range do not exist.
+theorem cwNotGreater (x y : CW) (h : Le (cwN x) (cwN y)) : FLe CW cwLt x y :=
+  fun (lt : cwLt y x) => not_lt_le (cwN y) (cwN x) lt h
+
+theorem cwLeft {a b : Nat} (op : Nat -> Nat -> Nat) (z : Nat) (e : Eq Nat a b) :
+    Eq Nat (op a z) (op b z) := congr Nat Nat (fun (x : Nat) => op x z) a b e
+
+theorem cwAssoc : FAssoc CW cwPlus :=
+  fun (x y z : CW) => cwNInjective (cwPlus x (cwPlus y z)) (cwPlus (cwPlus x y) z)
+    (eq_trans (cwPlusN x (cwPlus y z))
+      (eq_trans (eq_congr (swAdd (cwN x)) (cwPlusN y z))
+        (eq_trans (wrAssoc (cwN x) (cwN y) (cwN z))
+          (eq_symm (eq_trans (cwPlusN (cwPlus x y) z)
+            (cwLeft swAdd (cwN z) (cwPlusN x y)))))))
+
+theorem cwDist : FDist CW cwPlus cwTimes :=
+  fun (x y z : CW) => cwNInjective (cwTimes (cwPlus x y) z) (cwPlus (cwTimes x z) (cwTimes y z))
+    (eq_trans (cwTimesN (cwPlus x y) z)
+      (eq_trans (cwLeft swMul (cwN z) (cwPlusN x y))
+        (eq_trans (wrDist (cwN x) (cwN y) (cwN z))
+          (eq_symm (eq_trans (cwPlusN (cwTimes x z) (cwTimes y z))
+            (eq_trans (eq_congr (swAdd (cwN (cwTimes x z))) (cwTimesN y z))
+              (cwLeft swAdd (swMul (cwN y) (cwN z)) (cwTimesN x z))))))))
+
+theorem cwUnit : FUnit CW (cwLit rOne) cwTimes :=
+  fun (x : CW) => cwNInjective (cwTimes (cwLit rOne) x) x
+    (eq_trans (cwTimesN (cwLit rOne) x)
+      (eq_trans (eq_congr swWord (one_mul (cwN x))) (cwFixed x)))
+
+theorem cwAlgebra : FAlgebra CW (cwLit rZero) (cwLit rOne) cwPlus cwTimes :=
+  FAlgebra_mk CW (cwLit rZero) (cwLit rOne) cwPlus cwTimes cwZero cwComm cwAssoc cwDist cwUnit
+
+theorem cwNext : FNext CW (cwLit rOne) cwPlus cwLt :=
+  fun (i j : CW) (lt : cwLt i j) =>
+    eq_subst (Lt (cwN i)) (eq_symm (cwPlusN i (cwLit rOne))) (wdNext (cwN i) (cwN j) (cwBound j) lt)
+
+theorem cwDiscrete : FDiscrete CW (cwLit rOne) cwPlus cwLt :=
+  fun (i j : CW) (lt : cwLt i j) => cwNotGreater (cwPlus i (cwLit rOne)) j
+    (eq_subst (fun (n : Nat) => Le n (cwN j)) (eq_symm (cwPlusN i (cwLit rOne)))
+      (wdDiscrete (cwN i) (cwN j) (cwBound j) lt))
+
+theorem cwDecrease : FDecrease CW (cwLit rOne) cwPlus cwSat cwLt :=
+  fun (i j : CW) (lt : cwLt i j) =>
+    let next := cwPlus i (cwLit rOne);
+    let small := eq_trans (cwSatN j next) (eq_congr (natSub (cwN j)) (cwPlusN i (cwLit rOne)));
+    let before := wdDecrease (cwN i) (cwN j) (cwBound j) lt;
+    eq_subst (Lt (cwN (cwSat j next))) (eq_symm (cwSatN j i))
+      (eq_subst (fun (n : Nat) => Lt n (natSub (cwN j) (cwN i))) (eq_symm small) before)
+
+theorem cwShift : FShift CW (cwLit rOne) cwPlus cwSat cwLt :=
+  fun (a i : CW) (lo : FLe CW cwLt a i) (inc : cwLt i (cwPlus i (cwLit rOne))) =>
+    let unit := cwLit rOne;
+    let next := cwPlus i unit;
+    let value := cwPlusN i unit;
+    let step := wdShift (cwN a) (cwN i) (cwLe a i lo) (eq_subst (Lt (cwN i)) value inc);
+    cwNInjective (cwSat next a) (cwPlus (cwSat i a) unit)
+      (eq_trans (cwSatN next a) (eq_trans (cwLeft natSub (cwN a) value)
+        (eq_trans step (eq_symm (eq_trans (cwPlusN (cwSat i a) unit)
+          (cwLeft swAdd one (cwSatN i a)))))))
+
+theorem cwSatZero : FZero CW (cwLit rZero) cwSat :=
+  fun (x : CW) => cwNInjective (cwSat x (cwLit rZero)) x (cwSatN x (cwLit rZero))
+
+theorem cwRoom (i j c : CW) (h : FLe CW cwLt c (cwSat j i)) : Le (cwN c) (natSub (cwN j) (cwN i)) :=
+  eq_subst (Le (cwN c)) (cwSatN j i) (cwLe c (cwSat j i) h)
+
+theorem cwPositive : FPositive CW (cwLit rZero) cwPlus cwSat cwLt :=
+  fun (i j c : CW) (h : FLe CW cwLt c (cwSat j i)) (nz : FNot (FEq CW c (cwLit rZero))) =>
+    let nonzero := fun (e : Eq Nat (cwN c) zero) => nz (cwNInjective c (cwLit rZero) e);
+    eq_subst (Lt (cwN i)) (eq_symm (cwPlusN i c))
+      (wdPositive (cwN i) (cwN j) (cwN c) (cwBound j) (cwRoom i j c h) nonzero)
+
+theorem cwBounded : FBounded CW cwPlus cwSat cwLt :=
+  fun (i j c : CW) (h : FLe CW cwLt c (cwSat j i)) (inc : cwLt i (cwPlus i c)) =>
+    let step := eq_subst (Lt (cwN i)) (cwPlusN i c) inc;
+    cwNotGreater (cwPlus i c) j (eq_subst (fun (n : Nat) => Le n (cwN j)) (eq_symm (cwPlusN i c))
+      (wdBounded (cwN i) (cwN j) (cwN c) (cwRoom i j c h) step))
+
+theorem cwOffset : FOffset CW cwSat cwLt :=
+  fun (a i j : CW) (lo : FLe CW cwLt a i) (lt : cwLt i j) =>
+    let step := wdOffset (cwN a) (cwN i) (cwN j) (cwLe a i lo) lt;
+    eq_subst (Lt (cwN (cwSat i a))) (eq_symm (cwSatN j a))
+      (eq_subst (fun (n : Nat) => Lt n (natSub (cwN j) (cwN a))) (eq_symm (cwSatN i a)) step)
+
+theorem cwCancel : FCancel CW cwPlus cwSat cwLt :=
+  fun (i c : CW) (inc : cwLt i (cwPlus i c)) =>
+    let plus := cwPlusN i c;
+    let step := wdCancel (cwN i) (cwN c) (cwBound c) (eq_subst (Lt (cwN i)) plus inc);
+    cwNInjective (cwSat (cwPlus i c) i) c (eq_trans (cwSatN (cwPlus i c) i)
+      (eq_trans (cwLeft natSub (cwN i) plus) step))
+
+theorem cwArithmetic : FillArithmetic CW cwLit cwPlus cwSat cwTimes cwLt :=
+  FArithmetic_mk CW (cwLit rZero) (cwLit rOne) cwPlus cwSat cwTimes cwLt
+    cwOrder cwAlgebra cwNext cwDiscrete cwDecrease cwShift cwTestZero cwSatZero cwPositive cwBounded cwOffset cwCancel

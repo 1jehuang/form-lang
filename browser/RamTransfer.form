@@ -1,0 +1,53 @@
+# Copy only the four queried bytes. The machine's temporary stack may
+# hold different values and no other byte of target is observed here.
+theorem ramCopy (load equal : CW -> CW -> CW) (html body d i j paper : CW) (src target : SpMap) (p : Nat)
+    (pixel : RamPixel load equal html body d i j paper src p)
+    (agree : forall (k : Nat), Lt k four -> Eq Nat (target (add p k)) (src (add p k))) :
+    RamPixel load equal html body d i j paper target p :=
+  let c := pxRead p src;
+  let rule := PixelRule CW cwLit cwPlus cwSat cwLt load equal html body d i j paper;
+  let exact := fun (v : Nat) => Eq Nat (cwN (cwOf v)) v;
+  let match := fun (v : Nat) => forall (Q : Prop), (rule (cwOf v) -> exact v -> PxChannels target p v Q) -> Q;
+  let read := bdLocal target src p four agree;
+  symm Nat (pxRead p target) c read match
+    (fun (Q : Prop) (take : rule (cwOf c) -> exact c -> PxChannels target p c Q) =>
+      pixel Q (fun (result : rule (cwOf c)) (word : exact c) (r g b : Nat)
+          (red : Below r n256) (green : Below g n256) (blue : Below b n256)
+          (value : Eq Nat c (add (mul n256 (add (mul n256 r) g)) b))
+          (low : Eq Nat (src p) b) (mid : Eq Nat (src (add p one)) g)
+          (high : Eq Nat (src (add p two)) r) (clear : Eq Nat (src (add p three)) zero) =>
+        take result word r g b red green blue value (eq_trans (agree zero decide) low)
+          (eq_trans (agree one decide) mid) (eq_trans (agree two decide) high) (eq_trans (agree three decide) clear)))
+
+# Once a producer has proved PxEffect on its own machine, the rest of its
+# memory can be private. Quantification covers every such producer, rather
+# than assuming that the implementation already yields the right color.
+def RamDelivered (load equal : CW -> CW -> CW) (html body f d paper : CW) (target : SpMap)
+    (outside : Nat -> Prop) : Prop :=
+  forall (i j : CW),
+    let p := fillAddress CW cwLit cwPlus cwSat cwTimes load d i j;
+    let a := ramAddress load d i j;
+    cwLt i (load d (cwLit rWidth)) -> FLe CW cwLt (load d (cwLit rScroll)) j ->
+    cwLt j (cwPlus (load d (cwLit rHeight)) (load d (cwLit rScroll))) ->
+    WideApart CW cwLit cwPlus cwLt (cwPlus f (cwLit rFrameOutput)) p ->
+    FDisjoint CW cwLit cwPlus cwLt (cwPlus (load f (cwLit rReply)) (cwLit rByteCount)) p ->
+    (forall (k : Nat), Lt k four -> outside (add a k)) -> RamPixel load equal html body d i j paper target a
+
+theorem ramTransfer (load equal : CW -> CW -> CW) (html body f d paper : CW) (painted out : SpMap)
+    (end : Eq SpMap out (pxPublished (cwN f) (cwN d) painted))
+    (seen : RamPixels load equal html body f d paper out) :
+    PxConsumer (cwN f) (cwN d) painted (RamDelivered load equal html body f d paper) :=
+  let at := fillAddress CW cwLit cwPlus cwSat cwTimes load d;
+  let slot := cwPlus f (cwLit rFrameOutput);
+  let count := cwPlus (load f (cwLit rReply)) (cwLit rByteCount);
+  let commit := pxPublished (cwN f) (cwN d) painted;
+  fun (target : SpMap) (outside : Nat -> Prop) (effect : PxEffect (cwN f) (cwN d) painted target outside)
+      (i j : CW) (col : cwLt i (load d (cwLit rWidth))) (top : FLe CW cwLt (load d (cwLit rScroll)) j)
+      (bottom : cwLt j (cwPlus (load d (cwLit rHeight)) (load d (cwLit rScroll))))
+      (pointer : WideApart CW cwLit cwPlus cwLt slot (at i j)) (size : FDisjoint CW cwLit cwPlus cwLt count (at i j))
+      (clear : forall (k : Nat), Lt k four -> outside (add (ramAddress load d i j) k)) =>
+    let a := ramAddress load d i j;
+    ramCopy load equal html body d i j paper out target a (seen i j col top bottom pointer size)
+      (fun (k : Nat) (h : Lt k four) =>
+        let p := add a k;
+        symm SpMap out commit end (fun (s : SpMap) => Eq Nat (target p) (s p)) (effect p (clear k h)))

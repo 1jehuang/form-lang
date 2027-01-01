@@ -19,6 +19,17 @@ import LayerModel
 import GeometricModel
 import UniqueModel
 import ColorModel
+import BoundedArithmetic
+import BoundedPublish
+import PackedModel
+import InvariantModel
+import LayerBound
+import PixelObserve
+import RamFrame
+import RamPixels
+import RamTransfer
+import Retained
+import StableRam
 system implements Profile
 
 # Copy at most cap-1 bytes, suppress ASCII control characters and always
@@ -117,6 +128,7 @@ end
 # Resolve all indices against the final layout, not the old draw list.
 # compose rfStable StableGoal stableTotal - - @rfPresent
 # law stableColors : StableColors
+# law stableRam : StableRam
 proc rfStable f d
 local op a b pos t
 op = load64 f Frame_op
@@ -266,10 +278,10 @@ def frameOrState (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Bra
     (quot rem read8 read16 read32 read64 : Read V R)
     (write8 write16 write32 write64 : Write V R)
     (describe : V -> V -> V -> (V -> R) -> R) (paint : Read V R) (f d : V) : R :=
-  let zero := n 0x0;
-  read64 f (n 0x8) (fun (r : V) =>
-    let info := write32 r zero (n 0x7) (ret (n 0x1));
-    describe f d r (fun (unused : V) => read64 f (n 0x68) (fun (later : V) =>
+  let zero := n rZero;
+  read64 f (n rReply) (fun (r : V) =>
+    let info := write32 r zero (n rStateKind) (ret (n rOne));
+    describe f d r (fun (unused : V) => read64 f (n rDeferred) (fun (later : V) =>
       eq later zero (paint f d ret) info)))
 
 # law deferredPaint : Conforms ArchSig_rfPresent frameOrState ArchBody_rfPresent
@@ -281,27 +293,29 @@ theorem deferredPaint : Conforms ArchSig_rfPresent frameOrState ArchBody_rfPrese
 # metadata and either state alone or paint, selection, match and the exact
 # byte span, in that order. There is no assumption about any of the six
 # internal dispatch bodies: frameCommit substitutes the reflected terms.
+def rMatchStop : RenderWord := 0x8
+
 def frameResult (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq : Branch V R)
     (mul : V -> V -> V) (read : Read V R) (put32 put64 : Write V R)
     (describe : V -> V -> V -> (V -> R) -> R) (paint : V -> (V -> R) -> R)
     (highlight mark : V -> V -> V -> (V -> R) -> R) (f d : V) : R :=
-  let zero := n 0x0;
+  let zero := n rZero;
   let fail := ret zero;
-  let send := ret (n 0x1);
-  let reply := fun (k : V -> R) => read f (n 0x8) k;
-  let commit := read d (n 0x48) (fun (width : V) => read d (n 0x50) (fun (height : V) =>
-    let bytes := mul (mul width height) (n 0x4);
-    read d (n 0x90) (fun (surface : V) => reply (fun (r : V) =>
-      put64 f (n 0x48) surface (put32 r (n 0x1c) bytes send)))));
-  let overlay := read f (n 0x98) (fun (a : V) => read f (n 0xa0) (fun (b : V) =>
-    read f (n 0x28) (fun (m : V) =>
+  let send := ret (n rOne);
+  let reply := fun (k : V -> R) => read f (n rReply) k;
+  let commit := read d (n rWidth) (fun (width : V) => read d (n rHeight) (fun (height : V) =>
+    let bytes := mul (mul width height) (n rPixelBytes);
+    read d (n rPixels) (fun (surface : V) => reply (fun (r : V) =>
+      put64 f (n rFrameOutput) surface (put32 r (n rByteCount) bytes send)))));
+  let overlay := read f (n rAnchor) (fun (a : V) => read f (n rExtent) (fun (b : V) =>
+    read f (n rMatch) (fun (m : V) =>
       let search := read m zero (fun (first : V) => eq first zero commit
-        (read m (n 0x8) (fun (last : V) => mark d first last (fun (unused : V) => commit))));
+        (read m (n rMatchStop) (fun (last : V) => mark d first last (fun (unused : V) => commit))));
       eq a zero search (eq b zero search (highlight d a b (fun (unused : V) => search))))));
   let raster := paint d (fun (ok : V) => eq ok zero fail overlay);
   let ready := reply (fun (r : V) => describe f d r (fun (unused : V) =>
-    read f (n 0x68) (fun (defer : V) => eq defer zero raster (put32 r zero (n 0x7) send))));
-  read d (n 0x40) (fun (error : V) => eq error zero ready fail)
+    read f (n rDeferred) (fun (defer : V) => eq defer zero raster (put32 r zero (n rStateKind) send))));
+  read d (n rDocError) (fun (error : V) => eq error zero ready fail)
 
 def FrameCommit : Prop := forall (V R : Type1) (n : RenderWord -> V)
     (ret : V -> R) (eq lt : Branch V R) (plus sat wrap mul band bor bxor shl shr : V -> V -> V)

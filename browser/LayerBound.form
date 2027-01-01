@@ -1,0 +1,32 @@
+# Carry reachability through skipped records as well as hits. Only a hit
+# needs readiness: it supplies the RGB bound for the new incoming ink.
+theorem layerRGB (V : Type1) (n : RenderWord -> V) (plus sat : V -> V -> V)
+    (lt : V -> V -> Prop) (load band : V -> V -> V) (doc i j paper final : V)
+    (ready : PaintReady V n plus sat lt load band doc) (rgb : FLe V lt paper (n rRGB))
+    (pixel : LayerPixel V n plus sat lt load doc i j paper final) : FLe V lt final (n rRGB) :=
+  let z := n rZero;
+  let next := fun (p : V) => plus p (n rDrawBytes);
+  let prev := fun (k : V) => sat k (n rOne);
+  let first := load doc (n rDraws);
+  let count := load doc (n rLength);
+  let top := load doc (n rScroll);
+  let visible := DrawVisible V n plus lt load top (plus top (load doc (n rHeight)));
+  let inside := inDraw V n sat lt load i j;
+  let covers := CoversPoint V visible inside;
+  let ink := drawInk V n load;
+  let valid := fun (c : V) => FLe V lt c (n rRGB);
+  let live := fun (k : V) => FNot (FEq V k z);
+  let at := RecordAt V z next prev first count;
+  let step := fun (P : V -> V -> Prop) => forall (p k : V), live k -> P p k -> P (next p) (prev k);
+  let advance := fun (p k : V) (more : live k) (here : at p k) (P : V -> V -> Prop)
+      (start : P first count) (inc : step P) => inc p k more (here P start inc);
+  let bound := fun (p k c u : V) => at p k -> valid c -> valid u;
+  pixel bound
+    (fun (p k c : V) (end : FEq V k z) (here : at p k) (ok : valid c) => ok)
+    (fun (p k c u : V) (more : live k) (miss : FNot (covers p))
+        (tail : bound (next p) (prev k) c u) (here : at p k) => tail (advance p k more here))
+    (fun (p k c u : V) (more : live k) (hit : covers p)
+        (tail : bound (next p) (prev k) (ink p) u) (here : at p k) (ok : valid c) =>
+      let shown := hit (visible p) (fun (v : visible p) (a : inside p) => v);
+      tail (advance p k more here) (solidRGB V n lt load band p (ready p k here more shown)))
+    (fun (P : V -> V -> Prop) (start : P first count) (inc : step P) => start) rgb

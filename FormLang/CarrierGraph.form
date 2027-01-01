@@ -1,0 +1,52 @@
+import Native
+import Equality
+
+# Native indexed graph: there is a value at f and b only when the stored
+# Nat's f-value is b. f is itself an index so f n is first-order.
+def CGraph : (Nat -> Bit) -> Bit -> Type := %type
+def cgIn : forall (f : Nat -> Bit) (n : Nat), CGraph f (f n) := %ctor
+def cgRec : forall (P : forall (f : Nat -> Bit) (b : Bit), CGraph f b -> Type),
+  (forall (f : Nat -> Bit) (n : Nat), P f (f n) (cgIn f n)) ->
+    forall (f : Nat -> Bit) (b : Bit) (x : CGraph f b), P f b x := %rec
+def cgInd : forall (P : forall (f : Nat -> Bit) (b : Bit), CGraph f b -> Prop),
+  (forall (f : Nat -> Bit) (n : Nat), P f (f n) (cgIn f n)) ->
+    forall (f : Nat -> Bit) (b : Bit) (x : CGraph f b), P f b x := %rec
+def cgRaw : forall (f : Nat -> Bit) (b : Bit), CGraph f b -> Nat :=
+  cgRec (fun (f : Nat -> Bit) (b : Bit) (x : CGraph f b) => Nat)
+    (fun (f : Nat -> Bit) (n : Nat) => n)
+
+theorem cgValid : forall (f : Nat -> Bit) (b : Bit) (x : CGraph f b), Same (f (cgRaw f b x)) b :=
+  cgInd (fun (f : Nat -> Bit) (b : Bit) (x : CGraph f b) => Same (f (cgRaw f b x)) b)
+    (fun (f : Nat -> Bit) (n : Nat) => refl Bit (f n))
+
+# Retain values in the yes fiber. A default is used only when b is no.
+def cgKeep (f : Nat -> Bit) (d : CGraph f yes) : forall (b : Bit), CGraph f b -> CGraph f yes :=
+  bitRec (fun (b : Bit) => CGraph f b -> CGraph f yes)
+    (fun (x : CGraph f yes) => x) (fun (x : CGraph f no) => d)
+def cgPack (f : Nat -> Bit) (d : CGraph f yes) (n : Nat) : CGraph f yes :=
+  cgKeep f d (f n) (cgIn f n)
+
+theorem cgKeepGood (f : Nat -> Bit) (d : CGraph f yes) : forall (b : Bit) (x : CGraph f b),
+    Holds b -> Eq Nat (cgRaw f yes (cgKeep f d b x)) (cgRaw f b x) :=
+  bitInd (fun (b : Bit) => forall (x : CGraph f b),
+    Holds b -> Eq Nat (cgRaw f yes (cgKeep f d b x)) (cgRaw f b x))
+    (fun (x : CGraph f yes) (h : Holds yes) => refl Nat (cgRaw f yes x))
+    (fun (x : CGraph f no) (h : Holds no) => holds_no h (Eq Nat (cgRaw f yes d) (cgRaw f no x)))
+
+theorem cgPackGood (f : Nat -> Bit) (d : CGraph f yes) (n : Nat) (h : Holds (f n)) :
+    Eq Nat (cgRaw f yes (cgPack f d n)) n := cgKeepGood f d (f n) (cgIn f n) h
+
+theorem cgRepack : forall (f : Nat -> Bit) (b : Bit) (x : CGraph f b) (d : CGraph f yes),
+    Eq (CGraph f yes) (cgPack f d (cgRaw f b x)) (cgKeep f d b x) :=
+  cgInd (fun (f : Nat -> Bit) (b : Bit) (x : CGraph f b) => forall (d : CGraph f yes),
+    Eq (CGraph f yes) (cgPack f d (cgRaw f b x)) (cgKeep f d b x))
+    (fun (f : Nat -> Bit) (n : Nat) (d : CGraph f yes) => refl (CGraph f yes) (cgPack f d n))
+
+theorem cgInjective (f : Nat -> Bit) (x y : CGraph f yes)
+    (e : Eq Nat (cgRaw f yes x) (cgRaw f yes y)) : Eq (CGraph f yes) x y :=
+  let W := CGraph f yes;
+  let get := cgRaw f yes;
+  let put := cgPack f x;
+  trans W x (put (get x)) y
+    (symm W (put (get x)) x (cgRepack f yes x x))
+    (trans W (put (get x)) (put (get y)) y (congr Nat W put (get x) (get y) e) (cgRepack f yes y x))

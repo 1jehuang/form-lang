@@ -1,0 +1,85 @@
+# A write-closed invariant needs no order or address hypotheses. Unlike
+# fKeep, the fold carries only the invariant, not a coordinate bound.
+theorem spanInvariant (V M : Type1) (next : V -> V) (lt : V -> V -> Prop) (I : M -> Prop)
+    (stop start : V) (act : V -> M -> M -> Prop)
+    (step : forall (i : V) (m mid : M), act i m mid -> I m -> I mid)
+    (s out : M) (trace : FSpan V M next lt act stop start s out) : I s -> I out :=
+  trace (fun (i : V) (m last : M) => I m -> I last)
+    (fun (i : V) (m : M) (end : FNot (lt i stop)) (ok : I m) => ok)
+    (fun (i : V) (m mid last : M) (live : lt i stop) (now : act i m mid)
+        (tail : I mid -> I last) (ok : I m) => tail (step i m mid now ok))
+
+theorem rectInvariant (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M) (doc : V)
+    (I : M -> Prop) (preserve : forall (a v : V) (m : M), I m -> I (put a v m))
+    (x first right bottom rgb : V) (s out : M)
+    (trace : FillRect V M n plus sat mul lt load put doc x first right bottom rgb s out) : I s -> I out :=
+  let next := fun (i : V) => plus i (n rOne);
+  let at := fillAddress V n plus sat mul load doc;
+  let pixel := fun (j i : V) (m mid : M) => FEq M (put (at i j) rgb m) mid;
+  let row := fun (j : V) => FSpan V M next lt (pixel j) right x;
+  let keep := spanInvariant V M next lt I;
+  keep bottom first row (fun (j : V) => keep right x (pixel j)
+    (fun (i : V) (m mid : M) (store : pixel j i m mid) (ok : I m) =>
+      store I (preserve (at i j) rgb m ok))) s out trace
+
+theorem clipInvariant (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M) (doc : V)
+    (I : M -> Prop) (preserve : forall (a v : V) (m : M), I m -> I (put a v m))
+    (x y w h rgb : V) (s out : M)
+    (trace : FillClipped V M n plus sat mul lt load put doc x y w h rgb s out) : I s -> I out :=
+  let top := load doc (n rScroll);
+  let edge := plus (load doc (n rHeight)) top;
+  trace (I s -> I out)
+    (fun (c r first : V) (cols : FMin V lt (sat (load doc (n rWidth)) x) w c)
+        (rows : FMin V lt (sat edge y) h r) (hi : FMax V lt y top first) =>
+      rectInvariant V M n plus sat mul lt load put doc I preserve x first (plus x c) (plus y r) rgb s out)
+
+# First clear the screen. A culled record passes the invariant straight
+# through, while a visible record establishes it for the following suffix.
+theorem paintInvariant (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M) (equal : V -> V -> V)
+    (html body doc : V) (s out : M) (I : M -> Prop)
+    (preserve : forall (a v : V) (m : M), I m -> I (put a v m)) (init : I s)
+    (trace : Painted V M n plus sat mul lt load put equal html body doc s out) : I out :=
+  let z := n rZero;
+  let top := load doc (n rScroll);
+  let bottom := plus top (load doc (n rHeight));
+  let visible := DrawVisible V n plus lt load top bottom;
+  let draw := SolidPixels V M n plus sat mul lt load put doc;
+  let clip := clipInvariant V M n plus sat mul lt load put doc I preserve;
+  trace (I out) (fun (color : V) (clear : M)
+      (canvas : CanvasResult V n plus sat lt load equal html body doc color)
+      (screen : FillScreen V M n plus sat mul lt load put doc color s clear)
+      (list : PaintDraws V M n plus sat mul lt load put doc clear out) =>
+    let start := rectInvariant V M n plus sat mul lt load put doc I preserve
+      z top (load doc (n rWidth)) bottom color s clear screen init;
+    list (fun (p i : V) (m last : M) => I m -> I last)
+      (fun (p i : V) (m : M) (end : FEq V i z) (ok : I m) => ok)
+      (fun (p i : V) (m last : M) (live : FNot (FEq V i z)) (no : FNot (visible p))
+          (tail : I m -> I last) => tail)
+      (fun (p i : V) (m mid last : M) (live : FNot (FEq V i z)) (yes : visible p)
+          (pixels : draw p m mid) (tail : I mid -> I last) (ok : I m) =>
+        tail (clip (load p (n rDrawX)) (load p (n rDrawY)) (load p (n rDrawW)) (load p (n rDrawH))
+          (load (load p (n rDrawNode)) (n rNodeFill)) m mid pixels ok)) start)
+
+# The notice copies four fields, resets editing, then writes two byte
+# terminators. The last two steps use the separate byte-store law.
+theorem noticeInvariant (V M : Type1) (n : RenderWord -> V) (plus load : V -> V -> V)
+    (put put8 : V -> V -> M -> M) (d r : V) (s : M) (I : M -> Prop)
+    (preserve : forall (a v : V) (m : M), I m -> I (put a v m))
+    (preserve8 : forall (a v : V) (m : M), I m -> I (put8 a v m)) (init : I s) :
+    I (noticeOut V M n plus load put put8 d r s) :=
+  let addr := fun (off : RenderWord) => plus r (n off);
+  let copy := fun (dst src : RenderWord) => put (addr dst) (load d (n src));
+  let keep := fun (dst src : RenderWord) => preserve (addr dst) (load d (n src));
+  let top := copy 0x4 rScroll s;
+  let bottom := copy 0x8 0x70 top;
+  let nodes := copy 0x14 0x10 bottom;
+  let header := noticeHeader V M n plus load put d r s;
+  let ok := keep 0x18 0x68 nodes (keep 0x14 0x10 bottom (keep 0x8 0x70 top (keep 0x4 rScroll s init)));
+  let z := n rZero;
+  let editing := put (addr rEditing) z header;
+  let title := put8 (addr rNoticeSize) z editing;
+  preserve8 (addr rStatus) z title (preserve8 (addr rNoticeSize) z editing
+    (preserve (addr rEditing) z header ok))

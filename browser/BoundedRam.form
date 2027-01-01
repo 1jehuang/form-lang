@@ -1,0 +1,70 @@
+import BoundedOps
+import PixelMemory
+import PublishSpec
+import PixelRam
+
+# Snapshot displacements use machine addition. Store and read receive the
+# computed base address and leave the byte span to the actual SystemRam.
+def cwSnapshot (m : SpMap) (a off : CW) : CW :=
+  cwOf (srLoad m (swAdd (cwN a) (cwN off)) eight)
+def cwStore (n : Nat) (a v : CW) (s : PxMem) : PxMem :=
+  fun (X : Type) => srStore (s X) (cwN a) n (cwN v)
+def cwRead (p : CW) (s : PxMem) : CW := cwOf (srLoad (s Nat) (cwN p) four)
+
+# Clipping cannot increase white. Use the binary cutoff certificate rather
+# than computing the unary value of the literal.
+theorem cwFitsRGB (c : CW) (ok : FLe CW cwLt c (cwLit rRGB)) :
+    Lt (cwN c) (pow2 (mul eight three)) :=
+  let white := alLit rRGB;
+  let le := cwLitN rRGB (Le (cwN c)) (cwLe c (cwLit rRGB) ok);
+  pxRGBCutoff (Lt (cwN c)) (le_trans (cwN c) (swWord white) white le (wdWordLe white))
+
+theorem cwColor (p c : CW) (ok : FLe CW cwLt c (cwLit rRGB)) :
+    FColor CW PxMem (cwStore four) cwRead p c :=
+  fun (s : PxMem) =>
+    let fit := le_trans (succ (cwN c)) (pow2 (mul eight three)) (pow2 (mul eight four))
+      (cwFitsRGB c ok) (pow2_mono (mul eight three) eight);
+    let exact := brExact (s Nat) four (cwN c) (cwN p) fit;
+    let read := pxRead (cwN p) (pxPut (cwN p) (cwN c) (s Nat));
+    symm Nat read (cwN c) exact (fun (x : Nat) => FEq CW (cwOf x) c) (cwRoundtrip c)
+
+theorem cwPalette (m : SpMap) (p : CW) :
+    Palette CW PxMem cwLit cwLt (cwSnapshot m) (cwStore four) cwRead p :=
+  fun (c : CW) (ink : InkSource CW cwLit (cwSnapshot m) c) => cwColor p c
+
+# Each actual byte offset fits in CW because the span width itself does.
+# Its address need only agree after projection, not before word wrapping.
+theorem cwByteAt (a width : CW) (i : Nat) (hi : Lt i (cwN width)) (P : Prop)
+    (use : forall (k : CW), cwLt k width -> Eq Nat (cwN (cwPlus a k)) (swAdd (cwN a) i) -> P) : P :=
+  let bound := wdBefore i (cwN width) swBase (lt_le i (cwN width) hi) (cwBound width);
+  let e := cwOfSmall i bound;
+  use (cwOf i)
+    (symm Nat (cwN (cwOf i)) i e (fun (n : Nat) => Lt n (cwN width)) hi)
+    (eq_trans (cwPlusN a (cwOf i)) (eq_congr (swAdd (cwN a)) e))
+
+theorem cwOutside (width a p v : CW) (s : PxMem)
+    (apart : forall (i j : CW), cwLt i width -> cwLt j (cwLit rPixelBytes) ->
+      FNot (FEq CW (cwPlus a i) (cwPlus p j))) :
+    FEq CW (cwRead p (cwStore (cwN width) a v s)) (cwRead p s) :=
+  fun (P : CW -> Prop) =>
+    pxOutside swWord (cwN p) (cwN a) (cwN width) (cwN v) (s Nat)
+      (fun (i j : Nat) (hi : Lt i (cwN width)) (hj : Lt j four)
+          (same : Eq Nat (swAdd (cwN a) i) (swAdd (cwN p) j)) =>
+        cwByteAt a width i hi FFalse
+          (fun (k : CW) (hk : cwLt k width) (ek : Eq Nat (cwN (cwPlus a k)) (swAdd (cwN a) i)) =>
+            cwByteAt p (cwLit rPixelBytes) j hj FFalse
+              (fun (l : CW) (hl : cwLt l (cwLit rPixelBytes)) (el : Eq Nat (cwN (cwPlus p l)) (swAdd (cwN p) j)) =>
+                apart k l hk hl (cwNInjective (cwPlus a k) (cwPlus p l)
+                  (eq_trans ek (eq_trans same (eq_symm el)))))))
+      (fun (n : Nat) => P (cwOf n))
+
+theorem cwPointFrame (p : CW) :
+    FPointFrame CW PxMem cwLit cwPlus cwLt (cwStore four) cwRead p :=
+  fun (a v : CW) (s : PxMem) (apart : FDisjoint CW cwLit cwPlus cwLt a p) =>
+    cwOutside (cwLit rPixelBytes) a p v s
+      (fun (i j : CW) (hi : cwLt i (cwLit rPixelBytes)) (hj : cwLt j (cwLit rPixelBytes)) => apart j hj i hi)
+
+theorem cwWideFrame (p : CW) :
+    WideFrame CW PxMem cwLit cwPlus cwLt (cwStore eight) cwRead p :=
+  fun (a v : CW) (s : PxMem) (apart : WideApart CW cwLit cwPlus cwLt a p) =>
+    cwOutside (cwLit rWideBytes) a p v s apart

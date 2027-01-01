@@ -49,9 +49,10 @@ class LoweringProofTest(unittest.TestCase):
         digest = sha256()
         for path in lowering_proof._libraries(source):
             digest.update(path.name.encode('ascii') + b'\0' + path.read_bytes() + b'\0')
+        pin = self.repin_display(source, (source / 'Profile.form').read_bytes())
         with patch.object(lowering_proof, 'PIN', digest.hexdigest()), \
                 self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
-            lowering_proof.check(self.proofs, source, self.pin, self.procs)
+            lowering_proof.check(self.proofs, source, pin, self.procs)
 
     def test_store_width(self):
         self.check_changed_term('PixelRam', 'pxColor', 'srStore m a four c', 'srStore m a two c')
@@ -99,7 +100,7 @@ class LoweringProofTest(unittest.TestCase):
 
     def repin_display(self, source, text):
         text = re.sub(rb'(?m)^module Display [0-9a-f]{64}$',
-                      b'module Display ' + lowering_proof._closure(source, 'Display'), text)
+                      b'module Display ' + build.proof_sources.closure(source, 'Display'), text)
         (source / 'Profile.form').write_bytes(text)
         return '2:' + sha256(text).hexdigest() + ':' + self.pin.split(':', 2)[2]
 

@@ -1,0 +1,63 @@
+import CarrierGraph
+import CarrierWidth
+import ULift
+import RenderModel
+import SurfaceModel
+import AccessLiteral
+
+# Only fixed points of the real machine-word normalization inhabit CW.
+def cwTest (n : Nat) : Bit := beq (swWord n) n
+def CWord : Type := CGraph cwTest yes
+def CW : Type1 := ULift CWord
+def cwZ : CWord := cgIn cwTest zero
+def cwN (x : CW) : Nat := cgRaw cwTest yes (uLower CWord x)
+def cwOf (n : Nat) : CW := uLift CWord (cgPack cwTest cwZ (swWord n))
+def cwLit (w : RenderWord) : CW := cwOf (alLit w)
+def cwLt (x y : CW) : Prop := Lt (cwN x) (cwN y)
+def cwPlus (x y : CW) : CW := cwOf (add (cwN x) (cwN y))
+
+theorem cwFixed (x : CW) : Eq Nat (swWord (cwN x)) (cwN x) :=
+  beq_sound (swWord (cwN x)) (cwN x) (cgValid cwTest yes (uLower CWord x))
+theorem cwBound (x : CW) : Lt (cwN x) swBase :=
+  cwFixed x (fun (n : Nat) => Lt n swBase) (cwWordBound (cwN x))
+theorem cwOfN (n : Nat) : Eq Nat (cwN (cwOf n)) (swWord n) :=
+  cgPackGood cwTest cwZ (swWord n) (beq_complete (swWord (swWord n)) (swWord n) (cwWordIdem n))
+theorem cwOfSmall (n : Nat) (h : Lt n swBase) : Eq Nat (cwN (cwOf n)) n :=
+  eq_trans (cwOfN n) (cwWordId n h)
+theorem cwNInjective (x y : CW) (e : Eq Nat (cwN x) (cwN y)) : FEq CW x y :=
+  let a := uLower CWord x;
+  let b := uLower CWord y;
+  let inject := cgInjective cwTest a b e;
+  liftLower CWord x (fun (t : CW) => FEq CW t y)
+    (liftLower CWord y (FEq CW (uLift CWord a))
+      (inject (fun (t : CWord) => FEq CW (uLift CWord a) (uLift CWord t)) (fRefl CW (uLift CWord a))))
+theorem cwNEq (x y : CW) (e : FEq CW x y) : Eq Nat (cwN x) (cwN y) :=
+  e (fun (t : CW) => Eq Nat (cwN x) (cwN t)) (eq_refl (cwN x))
+theorem cwOfInjective (n m : Nat) (hn : Lt n swBase) (hm : Lt m swBase)
+    (e : FEq CW (cwOf n) (cwOf m)) : Eq Nat n m :=
+  eq_trans (eq_symm (cwOfSmall n hn)) (eq_trans (cwNEq (cwOf n) (cwOf m) e) (cwOfSmall m hm))
+theorem cwRoundtrip (x : CW) : FEq CW (cwOf (cwN x)) x :=
+  cwNInjective (cwOf (cwN x)) x (cwOfSmall (cwN x) (cwBound x))
+theorem cwLitN (w : RenderWord) : Eq Nat (cwN (cwLit w)) (swWord (alLit w)) := cwOfN (alLit w)
+theorem cwZeroN : Eq Nat (cwN (cwLit rZero)) zero := eq_refl zero
+theorem cwOneN : Eq Nat (cwN (cwLit rOne)) one := eq_refl one
+theorem cwDistinct : FNot (FEq CW (cwLit rZero) (cwLit rOne)) :=
+  fun (e : FEq CW (cwLit rZero) (cwLit rOne)) =>
+    zero_ne_succ zero FFalse (eq_trans (eq_symm cwZeroN) (eq_trans (cwNEq (cwLit rZero) (cwLit rOne) e) cwOneN))
+
+theorem cwLe (x y : CW) (h : FLe CW cwLt x y) : Le (cwN x) (cwN y) :=
+  lt_or_le (cwN y) (cwN x) (Le (cwN x) (cwN y))
+    (fun (g : cwLt y x) => h g (Le (cwN x) (cwN y))) (fun (g : Le (cwN x) (cwN y)) => g)
+theorem cwEqual : FEqual CW cwLt :=
+  fun (x y : CW) (h : FLe CW cwLt x y) (g : FLe CW cwLt y x) =>
+    cwNInjective x y (le_antisymm (cwN x) (cwN y) (cwLe x y h) (cwLe y x g))
+
+theorem cwPlusN (x y : CW) : Eq Nat (cwN (cwPlus x y)) (swAdd (cwN x) (cwN y)) :=
+  cwOfN (add (cwN x) (cwN y))
+theorem cwZero : FZero CW (cwLit rZero) cwPlus :=
+  fun (x : CW) => cwNInjective (cwPlus x (cwLit rZero)) x
+    (trans Nat (cwN (cwPlus x (cwLit rZero))) (swAdd (cwN x) (cwN (cwLit rZero))) (cwN x)
+      (cwPlusN x (cwLit rZero)) (eq_trans (eq_congr (swAdd (cwN x)) cwZeroN) (cwFixed x)))
+theorem cwComm : FComm CW cwPlus :=
+  fun (x y : CW) => cwNInjective (cwPlus x y) (cwPlus y x)
+    (eq_trans (cwPlusN x y) (eq_trans (sw_add_comm (cwN x) (cwN y)) (eq_symm (cwPlusN y x))))

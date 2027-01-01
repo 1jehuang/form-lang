@@ -16,7 +16,7 @@ import re
 import subprocess
 import tempfile
 
-from . import native
+from . import native, proof_sources
 
 ROOT = Path(__file__).resolve().parents[1]
 FORM = ROOT / 'form'
@@ -267,6 +267,11 @@ def stage(work, source):
             continue
         raw = files[path.name] = path.read_bytes()
         for name in re.findall(r'(?m)^import (\w+)$', raw.decode()):
+            # Shared system words and RAM must be the very same staged
+            # modules as in Display, not a later read of the checkout.
+            if name in proof_sources.LIBRARY_NAMES:
+                pending.append(source / (name + '.form'))
+                continue
             choices = [p for lib in libraries if (p := lib / (name + '.form')).is_file()]
             require(len(choices) == 1, f'missing or ambiguous machine library: {name}')
             pending.append(choices[0])
